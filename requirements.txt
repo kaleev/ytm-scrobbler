@@ -1,0 +1,7 @@
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+starlette==0.41.3
+httpx==0.28.1
+google-cloud-firestore==2.19.0
+ytmusicapi==1.9.2
+requests==2.32.3
