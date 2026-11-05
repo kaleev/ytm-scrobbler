@@ -1,5 +1,8 @@
 # Setup (~30 min, one time)
 
+Run all shell snippets in the **same terminal session**, from the repo root. Later steps reuse
+the variables defined earlier (`PROJECT_ID`, `APP_URL`, `TASK_SECRET`, …).
+
 ## 1. Google Cloud project
 
 Create the project in the web console (or `gcloud projects create ytm-scrobbler-<suffix> --name="YTM Scrobbler"`), then:
@@ -7,13 +10,16 @@ Create the project in the web console (or `gcloud projects create ytm-scrobbler-
 ```bash
 gcloud auth login
 gcloud projects list                      # the ID may have a suffix, e.g. ytm-scrobbler-123456
-gcloud config set project <PROJECT_ID>
+
+PROJECT_ID=<your-project-id>
+REGION=europe-west1
+gcloud config set project $PROJECT_ID
 ```
 
 Link a billing account (required for Cloud Run / Cloud Build / Scheduler, even within the free tier) — via the console Billing page or:
 ```bash
 gcloud billing accounts list
-gcloud billing projects link <PROJECT_ID> --billing-account=<BILLING_ACCOUNT_ID>
+gcloud billing projects link $PROJECT_ID --billing-account=<BILLING_ACCOUNT_ID>
 ```
 
 Enable the APIs:
@@ -24,7 +30,15 @@ gcloud services enable run.googleapis.com firestore.googleapis.com cloudschedule
 
 Create a Firestore database (native mode):
 ```bash
-gcloud firestore databases create --location=europe-west1
+gcloud firestore databases create --location=$REGION
+```
+
+Work out the app URL **in advance** — Cloud Run URLs are deterministic
+(`https://<service>-<project-number>.<region>.run.app`), so no second deploy is needed:
+```bash
+PROJECT_NUMBER=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')
+APP_URL=https://ytm-scrobbler-$PROJECT_NUMBER.$REGION.run.app
+echo $APP_URL
 ```
 
 ## 2. OAuth consent screen (Google Auth Platform)
@@ -36,67 +50,94 @@ Go to: https://console.cloud.google.com/auth/overview → **Get started** (first
   brand verification before the logo is shown; while in Testing mode you can skip it.
 - **Audience** (https://console.cloud.google.com/auth/audience):
   - User type: **External**
-  - Publishing status: leave as **Testing** (up to 100 test users, no Google review needed)
+  - Publishing status: **Testing** (up to 100 test users, no Google review needed)
   - **Test users → + Add users**: add both Google accounts (yours + Cathy's). Only these accounts can sign in.
+  - Caveat: in Testing mode Google refresh tokens expire after **7 days**, so scheduled scrobbling
+    stops until you sign in again. To avoid that, click **Publish app** (In production). Without
+    verification, users just see a one-time "Google hasn't verified this app" warning at sign-in.
 - **Data Access** (https://console.cloud.google.com/auth/scopes) → Add or remove scopes:
   tick `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile` and
   `https://www.googleapis.com/auth/youtube` (YouTube Data API v3 — only listed once
   `youtube.googleapis.com` is enabled; otherwise paste it under "Manually add scopes")
 
-## 3. OAuth client credentials
+## 3. OAuth client → `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`
 
 Go to: https://console.cloud.google.com/auth/clients → **Create client**
 
 - Application type: **Web application**
-- Authorized redirect URIs: `https://<your-app-url>/auth/google/callback`  
-  (you'll get the URL after the first deploy; add it and redeploy)
-
-Download the JSON — you need `client_id` and `client_secret`.
-
-## 4. Deploy to Cloud Run
+- Name: anything, e.g. *ytm-scrobbler web*
+- Authorized redirect URIs: `$APP_URL/auth/google/callback`
+  (i.e. `https://ytm-scrobbler-<project-number>.europe-west1.run.app/auth/google/callback`)
+- **Create** → the dialog shows the **Client ID** (`….apps.googleusercontent.com`) and **Client secret**.
+  Copy both (or download the JSON) — the secret may not be shown in full again.
 
 ```bash
-# From the repo root — build & deploy (replace values)
+GOOGLE_CLIENT_ID=<client-id>
+GOOGLE_CLIENT_SECRET=<client-secret>
+```
+
+## 4. Last.fm API account → `LASTFM_API_KEY` / `LASTFM_SECRET`
+
+Go to: https://www.last.fm/api/account/create (signed in to Last.fm)
+
+- Application name: *YTM Scrobbler*; description: anything
+- Callback URL: `$APP_URL/auth/lastfm/callback` (optional — the app sends it with each request)
+
+You get an **API key** and a **Shared secret**. These are app-wide; each user's own Last.fm
+session is created when they click **Connect Last.fm** in the app and is stored in Firestore.
+
+```bash
+LASTFM_API_KEY=<api-key>
+LASTFM_SECRET=<shared-secret>
+```
+
+## 5. Deploy to Cloud Run
+
+`SESSION_SECRET` signs the login cookie (rotating it just logs everyone out).
+`TASK_SECRET` is the bearer token Cloud Scheduler uses to call `/tasks/scrobble`.
+Both are just random strings:
+
+```bash
 SESSION_SECRET=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
 TASK_SECRET=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
-echo "TASK_SECRET=$TASK_SECRET"   # save it — needed for the scheduler job in step 5
+echo "TASK_SECRET=$TASK_SECRET"   # keep it somewhere safe — needed for step 6 and manual runs
 
 # "^@^" switches the env-var delimiter to "@" so ALLOWED_LASTFM_USERS can contain commas
 gcloud run deploy ytm-scrobbler \
   --source . \
-  --region europe-west1 \
+  --region $REGION \
   --allow-unauthenticated \
-  --set-env-vars "^@^SESSION_SECRET=$SESSION_SECRET@TASK_SECRET=$TASK_SECRET@GOOGLE_CLIENT_ID=<your-client-id>@GOOGLE_CLIENT_SECRET=<your-client-secret>@APP_URL=https://<your-cloud-run-url>@ALLOWED_LASTFM_USERS=TODO_lastfm_user_1,TODO_lastfm_user_2@LASTFM_API_KEY=<your-lastfm-key>@LASTFM_SECRET=<your-lastfm-secret>"
+  --set-env-vars "^@^SESSION_SECRET=$SESSION_SECRET@TASK_SECRET=$TASK_SECRET@GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID@GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET@APP_URL=$APP_URL@ALLOWED_LASTFM_USERS=TODO_lastfm_user_1,TODO_lastfm_user_2@LASTFM_API_KEY=$LASTFM_API_KEY@LASTFM_SECRET=$LASTFM_SECRET"
 ```
 
-After the first deploy you get the URL — add it to the OAuth redirect URIs, then update just `APP_URL` (keeps the other vars and secrets):
-
+Check the deployed URL matches the one you configured:
 ```bash
-gcloud run services update ytm-scrobbler --region europe-west1 --update-env-vars APP_URL=<your-cloud-run-url>
+gcloud run services describe ytm-scrobbler --region $REGION --format 'value(status.url)'
 ```
 
-## 5. Schedule hourly scrobbling
+For later code-only redeploys, run `gcloud run deploy ytm-scrobbler --source . --region $REGION`
+without `--set-env-vars` — existing env vars are kept.
+
+## 6. Schedule scrobbling
 
 ```bash
-# Get your app URL first
-APP_URL=$(gcloud run services describe ytm-scrobbler --region europe-west1 --format 'value(status.url)')
-
-# Get the TASK_SECRET you set above, then:
-gcloud scheduler jobs create http scrobble-hourly \
-  --location europe-west1 \
+# "17 4 * * *" = daily at 04:17; use "17 * * * *" for hourly
+gcloud scheduler jobs create http scrobble \
+  --location $REGION \
   --schedule "17 4 * * *" \
   --uri "$APP_URL/tasks/scrobble" \
   --message-body '{}' \
-  --headers "Authorization=Bearer <your-task-secret>,Content-Type=application/json" \
+  --headers "Authorization=Bearer $TASK_SECRET,Content-Type=application/json" \
   --http-method POST
 ```
 
-## 6. Use it
+## 7. Use it
 
-Open the app URL, sign in with Google, connect Last.fm. Send the URL to Cathy — she does the same. Scrobbling starts on the next hourly run, or you can trigger it manually:
+Open `$APP_URL`, sign in with Google, connect Last.fm. Send the URL to Cathy — she does the same.
+Scrobbling starts on the next scheduled run, or trigger it manually:
 
 ```bash
-curl -X POST "$APP_URL/tasks/scrobble" -H "Authorization: Bearer <task-secret>"
+curl -X POST "$APP_URL/tasks/scrobble" -H "Authorization: Bearer $TASK_SECRET"
 ```
 
 ## Costs
