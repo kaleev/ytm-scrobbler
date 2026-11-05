@@ -2,10 +2,24 @@
 
 ## 1. Google Cloud project
 
+Create the project in the web console (or `gcloud projects create ytm-scrobbler-<suffix> --name="YTM Scrobbler"`), then:
+
 ```bash
-gcloud projects create ytm-scrobbler-<your-suffix> --name="YTM Scrobbler"
-gcloud config set project ytm-scrobbler-<your-suffix>
-gcloud services enable run.googleapis.com firestore.googleapis.com cloudscheduler.googleapis.com
+gcloud auth login
+gcloud projects list                      # the ID may have a suffix, e.g. ytm-scrobbler-123456
+gcloud config set project <PROJECT_ID>
+```
+
+Link a billing account (required for Cloud Run / Cloud Build / Scheduler, even within the free tier) — via the console Billing page or:
+```bash
+gcloud billing accounts list
+gcloud billing projects link <PROJECT_ID> --billing-account=<BILLING_ACCOUNT_ID>
+```
+
+Enable the APIs:
+```bash
+gcloud services enable run.googleapis.com firestore.googleapis.com cloudscheduler.googleapis.com \
+  cloudbuild.googleapis.com artifactregistry.googleapis.com
 ```
 
 Create a Firestore database (native mode):
@@ -36,26 +50,24 @@ Download the JSON — you need `client_id` and `client_secret`.
 ## 4. Deploy to Cloud Run
 
 ```bash
-cd webapp
+# From the repo root — build & deploy (replace values)
+SESSION_SECRET=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+TASK_SECRET=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+echo "TASK_SECRET=$TASK_SECRET"   # save it — needed for the scheduler job in step 5
 
-# Build & deploy (replace values)
+# "^@^" switches the env-var delimiter to "@" so ALLOWED_LASTFM_USERS can contain commas
 gcloud run deploy ytm-scrobbler \
   --source . \
   --region europe-west1 \
   --allow-unauthenticated \
-  --set-env-vars "
-SESSION_SECRET=$(python3 -c 'import secrets; print(secrets.token_hex(32))'),
-GOOGLE_CLIENT_ID=<your-client-id>,
-GOOGLE_CLIENT_SECRET=<your-client-secret>,
-APP_URL=https://<your-cloud-run-url>,
-ALLOWED_LASTFM_USERS=TODO_lastfm_user_1,TODO_lastfm_user_2,
-LASTFM_API_KEY=<your-lastfm-key>,
-LASTFM_SECRET=<your-lastfm-secret>,
-TASK_SECRET=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
-"
+  --set-env-vars "^@^SESSION_SECRET=$SESSION_SECRET@TASK_SECRET=$TASK_SECRET@GOOGLE_CLIENT_ID=<your-client-id>@GOOGLE_CLIENT_SECRET=<your-client-secret>@APP_URL=https://<your-cloud-run-url>@ALLOWED_LASTFM_USERS=TODO_lastfm_user_1,TODO_lastfm_user_2@LASTFM_API_KEY=<your-lastfm-key>@LASTFM_SECRET=<your-lastfm-secret>"
 ```
 
-After the first deploy you get the URL — add it to the OAuth redirect URIs and redeploy with `APP_URL` set correctly.
+After the first deploy you get the URL — add it to the OAuth redirect URIs, then update just `APP_URL` (keeps the other vars and secrets):
+
+```bash
+gcloud run services update ytm-scrobbler --region europe-west1 --update-env-vars APP_URL=<your-cloud-run-url>
+```
 
 ## 5. Schedule hourly scrobbling
 
