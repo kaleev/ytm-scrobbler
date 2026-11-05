@@ -230,8 +230,9 @@ def _page_dashboard(email, name, ytm_ok, lfm_ok, lfm_name, last_track, recent):
   .sub{{color:#666;margin:0 0 24px;font-size:14px}}
   .card{{background:#fff;border-radius:12px;padding:18px 20px;margin-bottom:14px;box-shadow:0 1px 4px #0001}}
   h3{{margin:0 0 10px;font-size:16px}}
-  a.btn{{display:inline-block;margin-top:12px;padding:9px 18px;background:#d51007;color:#fff;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600}}
-  a.btn.secondary{{background:#333}}
+  .btn{{display:inline-block;margin-top:12px;padding:9px 18px;background:#d51007;color:#fff;border:0;border-radius:8px;text-decoration:none;font:inherit;font-size:14px;font-weight:600;cursor:pointer}}
+  .btn.secondary{{background:#333}}
+  .btn:disabled{{opacity:.6;cursor:default}}
   .row{{display:flex;align-items:center;gap:10px;flex-wrap:wrap}}
   #run-result{{margin-top:10px;font-size:14px;color:#444;min-height:20px}}
 </style></head>
