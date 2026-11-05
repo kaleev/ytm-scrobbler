@@ -3,7 +3,7 @@ import time
 
 import httpx
 from ytmusicapi import YTMusic
-from ytmusicapi.auth.oauth import OAuthCredentials, Token
+from ytmusicapi import OAuthCredentials
 
 from core import assign_timestamps, find_new_plays, to_track
 import lastfm
@@ -27,15 +27,18 @@ async def _refresh_token(creds: dict, client_id: str, client_secret: str) -> dic
 
 
 def _ytmusic(creds: dict, client_id: str, client_secret: str) -> YTMusic:
-    token = Token(
-        access_token=creds["access_token"],
-        expires_in=max(1, int(creds["expires_at"] - time.time())),
-        token_type="Bearer",
-        refresh_token=creds.get("refresh_token", ""),
-        expires_at=creds["expires_at"],
-    )
-    oauth = OAuthCredentials(client_id=client_id, client_secret=client_secret, token=token)
-    return YTMusic(oauth_credentials=oauth)
+    # ytmusicapi detects OAuth from these token keys; creds are already fresh (see _refresh_token)
+    expires_at = int(creds["expires_at"])
+    token = {
+        "scope": "https://www.googleapis.com/auth/youtube",
+        "token_type": "Bearer",
+        "access_token": creds["access_token"],
+        "refresh_token": creds.get("refresh_token", ""),
+        "expires_at": expires_at,
+        "expires_in": max(1, expires_at - int(time.time())),
+    }
+    oauth = OAuthCredentials(client_id=client_id, client_secret=client_secret)
+    return YTMusic(auth=token, oauth_credentials=oauth)
 
 
 async def scrobble_user(
