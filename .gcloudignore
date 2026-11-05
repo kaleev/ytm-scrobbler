@@ -1,0 +1,16 @@
+# Files excluded from `gcloud run deploy --source .` uploads
+.gcloudignore
+.git
+.gitignore
+.idea/
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+*.env
+.pytest_cache/
+tests/
+assets/
+requirements-dev.txt

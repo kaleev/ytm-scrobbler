@@ -146,3 +146,12 @@ Stays within Google Cloud free tier for 2 users:
 - Cloud Run: free up to 2M requests/month
 - Firestore: free up to 1GB / 50K reads / 20K writes per day
 - Cloud Scheduler: free up to 3 jobs
+
+## Running tests
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q
+```
+
+Tests run fully offline (Firestore, YouTube Music and Last.fm are mocked).
