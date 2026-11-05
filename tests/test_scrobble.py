@@ -106,3 +106,20 @@ def test_scrobble_all_isolates_errors():
     with mock.patch.object(scrobble, "scrobble_user", side_effect=fake):
         res = run(scrobble.scrobble_all(db, "k", "s", "c", "c"))
     assert res == ["good: ok", "bad: error — boom"]
+
+
+def test_missing_youtube_scope_is_reported():
+    user = _user(ytm_credentials={**FRESH, "scope": "openid email profile"})
+    msg, _, lfm = _call(user, {"history": []}, [])
+    assert "YouTube access not granted" in msg
+    lfm.assert_not_called()
+
+
+def test_ytm_403_gives_actionable_message():
+    from ytmusicapi.exceptions import YTMusicServerError
+
+    fake_ytm = mock.Mock()
+    fake_ytm.get_history.side_effect = YTMusicServerError("Server returned HTTP 403: Forbidden.")
+    with mock.patch.object(scrobble, "_ytmusic", return_value=fake_ytm):
+        msg = run(scrobble.scrobble_user("u@x", _user(), {}, _db(), "k", "s", "c", "c"))
+    assert "HTTP 403" in msg and "YouTube checkbox" in msg

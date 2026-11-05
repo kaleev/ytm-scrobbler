@@ -1,13 +1,14 @@
 """YouTube Music → Last.fm scrobbler web app."""
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import time
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from google.cloud import firestore
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -104,6 +105,20 @@ async def auth_google_callback(
         return HTMLResponse("<p>Could not get email from Google. Try again.</p>")
 
     request.session["email"] = email
+    granted = tok.get("scope", "").split()
+    if YOUTUBE_SCOPE not in granted:
+        db.collection("users").document(email).set({
+            "email": email,
+            "name": info.get("name", email),
+            "ytm_credentials": firestore.DELETE_FIELD,
+        }, merge=True)
+        return HTMLResponse(_page_message(
+            "YouTube access not granted",
+            "Google signed you in, but without permission to read your YouTube Music history. "
+            "Sign in again and make sure the <b>YouTube</b> checkbox "
+            "(&ldquo;Manage your YouTube account&rdquo;) is ticked.",
+            '<a class="btn" href="/auth/google">Sign in again</a>',
+        ))
     db.collection("users").document(email).set({
         "email": email,
         "name": info.get("name", email),
@@ -111,6 +126,7 @@ async def auth_google_callback(
             "access_token": tok["access_token"],
             "refresh_token": tok.get("refresh_token"),
             "expires_at": time.time() + tok.get("expires_in", 3600),
+            "scope": " ".join(granted),
         },
     }, merge=True)
     return RedirectResponse("/")
@@ -167,10 +183,14 @@ async def scrobble_me(request: Request):
     from scrobble import scrobble_user
     doc = db.collection("users").document(email).get()
     state_doc = db.collection("state").document(email).get()
-    msg = await scrobble_user(
-        email, doc.to_dict() or {}, state_doc.to_dict() or {},
-        db, LASTFM_KEY, LASTFM_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
-    )
+    try:
+        msg = await scrobble_user(
+            email, doc.to_dict() or {}, state_doc.to_dict() or {},
+            db, LASTFM_KEY, LASTFM_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
+        )
+    except Exception as e:
+        logging.exception("manual scrobble failed for %s", email)
+        return JSONResponse({"message": f"Error: {e}"}, status_code=500)
     return {"message": msg}
 
 
@@ -208,6 +228,19 @@ def _page_login() -> HTMLResponse:
   <p>Sign in with Google to connect YouTube Music and Last.fm.</p>
   <a class="btn" href="/auth/google">Sign in with Google</a>
 </div></body></html>""")
+
+
+def _page_message(title: str, body_html: str, action_html: str = "") -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scrobbler</title>
+<style>
+  body{{margin:0;font:16px/1.6 system-ui,sans-serif;background:#f5f5f5;color:#111;display:flex;align-items:center;justify-content:center;min-height:100vh}}
+  .box{{background:#fff;border-radius:16px;padding:40px 32px;max-width:420px;width:100%;box-shadow:0 2px 16px #0001;text-align:center}}
+  h1{{margin:0 0 8px;font-size:22px}}p{{color:#555;margin:0 0 24px}}
+  a.btn{{display:inline-block;padding:12px 28px;background:#d51007;color:#fff;border-radius:8px;text-decoration:none;font-weight:600}}
+</style></head>
+<body><div class="box"><h1>{title}</h1><p>{body_html}</p>{action_html}</div></body></html>"""
 
 
 def _page_dashboard(email, name, ytm_ok, lfm_ok, lfm_name, last_track, recent):
@@ -256,8 +289,10 @@ def _page_dashboard(email, name, ytm_ok, lfm_ok, lfm_name, last_track, recent):
     out.textContent = '';
     try {{
       const r = await fetch('/scrobble/me', {{method:'POST'}});
-      const d = await r.json();
-      out.textContent = d.message || d.detail || 'Done.';
+      const text = await r.text();
+      let d = {{}};
+      try {{ d = JSON.parse(text); }} catch (_) {{ d = {{message: `Error: HTTP ${{r.status}}`}}; }}
+      out.textContent = d.message || d.detail || (r.ok ? 'Done.' : `Error: HTTP ${{r.status}}`);
     }} catch(e) {{ out.textContent = 'Error: ' + e.message; }}
     btn.disabled = false; btn.textContent = 'Run now';
   }}

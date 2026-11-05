@@ -34,7 +34,11 @@ gcloud firestore databases create --location=$REGION
 ```
 
 Work out the app URL **in advance** — Cloud Run URLs are deterministic
-(`https://<service>-<project-number>.<region>.run.app`), so no second deploy is needed:
+(`https://<service>-<project-number>.<region>.run.app`), so no second deploy is needed.
+
+> ⚠️ The URL uses the **project number** (all digits, e.g. `123456789012`), **not** the
+> project ID or its suffix (e.g. `ytm-scrobbler-123456`). Getting this wrong gives
+> "Page not found" after Google sign-in. Let gcloud compute it:
 ```bash
 PROJECT_NUMBER=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')
 APP_URL=https://ytm-scrobbler-$PROJECT_NUMBER.$REGION.run.app
@@ -110,9 +114,16 @@ gcloud run deploy ytm-scrobbler \
   --set-env-vars "^@^SESSION_SECRET=$SESSION_SECRET@TASK_SECRET=$TASK_SECRET@GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID@GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET@APP_URL=$APP_URL@ALLOWED_LASTFM_USERS=TODO_lastfm_user_1,TODO_lastfm_user_2@LASTFM_API_KEY=$LASTFM_API_KEY@LASTFM_SECRET=$LASTFM_SECRET"
 ```
 
-Check the deployed URL matches the one you configured:
+Check that `$APP_URL` really reaches the app (should print `200`):
 ```bash
-gcloud run services describe ytm-scrobbler --region $REGION --format 'value(status.url)'
+curl -s -o /dev/null -w '%{http_code}\n' $APP_URL/
+```
+(`gcloud run services describe … --format 'value(status.url)'` may show an older-style
+`…-ew.a.run.app` URL instead — both work, but `APP_URL` and the OAuth redirect URI must match.)
+
+If `APP_URL` was wrong, fix it without redeploying (and fix the redirect URI in step 3 to match):
+```bash
+gcloud run services update ytm-scrobbler --region $REGION --update-env-vars APP_URL=<correct-url>
 ```
 
 For later code-only redeploys, run `gcloud run deploy ytm-scrobbler --source . --region $REGION`
@@ -134,6 +145,10 @@ gcloud scheduler jobs create http scrobble \
 ## 7. Use it
 
 Open `$APP_URL`, sign in with Google, connect Last.fm. Send the URL to Cathy — she does the same.
+
+On Google's consent screen, make sure the **YouTube** checkbox ("Manage your YouTube account")
+is ticked — Google lets users untick individual permissions, and without it the app can't read
+history (it will tell you and ask you to sign in again).
 Scrobbling starts on the next scheduled run, or trigger it manually:
 
 ```bash
@@ -146,6 +161,21 @@ Stays within Google Cloud free tier for 2 users:
 - Cloud Run: free up to 2M requests/month
 - Firestore: free up to 1GB / 50K reads / 20K writes per day
 - Cloud Scheduler: free up to 3 jobs
+
+## Troubleshooting
+
+Recent errors:
+```bash
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="ytm-scrobbler" AND severity>=ERROR' \
+  --freshness=1h --limit 5 --format='value(timestamp,textPayload)'
+```
+
+| Symptom | Cause / fix |
+|---|---|
+| "Page not found" after Google sign-in | `APP_URL` / redirect URI use the project ID instead of the project number (step 1) |
+| `redirect_uri_mismatch` from Google | Redirect URI in the OAuth client (step 3) differs from `$APP_URL/auth/google/callback` |
+| "YouTube access not granted" / HTTP 403 from YouTube Music | YouTube checkbox was unticked at consent — sign out and sign in again |
+| Scheduled runs stop after ~7 days | App is in Testing mode (step 2) — refresh tokens expire; publish the app or sign in again |
 
 ## Running tests
 

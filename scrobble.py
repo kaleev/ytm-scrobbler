@@ -4,6 +4,9 @@ import time
 import httpx
 from ytmusicapi import YTMusic
 from ytmusicapi import OAuthCredentials
+from ytmusicapi.exceptions import YTMusicServerError
+
+YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube"
 
 from core import assign_timestamps, find_new_plays, to_track
 import lastfm
@@ -54,12 +57,21 @@ async def scrobble_user(
         return f"{email}: no refresh token — user must re-authorise"
     if not session:
         return f"{email}: Last.fm not connected"
+    scope = creds.get("scope")
+    if scope is not None and YOUTUBE_SCOPE not in scope.split():
+        return f"{email}: YouTube access not granted — sign in again and tick the YouTube checkbox"
 
     creds = await _refresh_token(creds, client_id, client_secret)
     db.collection("users").document(email).update({"ytm_credentials": creds})
 
     ytm = _ytmusic(creds, client_id, client_secret)
-    history = ytm.get_history()
+    try:
+        history = ytm.get_history()
+    except YTMusicServerError as e:
+        if "403" in str(e):
+            return (f"{email}: YouTube Music refused access (HTTP 403) — sign out, sign in again "
+                    "and make sure the YouTube checkbox is ticked")
+        raise
 
     now = int(time.time())
     first_run = "history" not in state
