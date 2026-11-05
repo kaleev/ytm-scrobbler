@@ -27,19 +27,23 @@ Create a Firestore database (native mode):
 gcloud firestore databases create --location=europe-west1
 ```
 
-## 2. OAuth consent screen
+## 2. OAuth consent screen (Google Auth Platform)
 
-Go to: https://console.cloud.google.com/apis/credentials/consent
+Go to: https://console.cloud.google.com/auth/overview → **Get started** (first time only)
 
-- User type: **External**
-- App name: YTM Scrobbler
-- Scopes: add `https://www.googleapis.com/auth/youtube`
-- Test users: add both email addresses (yours + Cathy's)
-- Publishing status: leave as **Testing** (supports up to 100 test users, no Google review needed)
+- **Branding** (https://console.cloud.google.com/auth/branding): app name *YTM Scrobbler*, support email.
+  Logo is optional — `assets/logo-120.png` (120×120 PNG). Note: adding a logo makes the app need
+  brand verification before the logo is shown; while in Testing mode you can skip it.
+- **Audience** (https://console.cloud.google.com/auth/audience):
+  - User type: **External**
+  - Publishing status: leave as **Testing** (up to 100 test users, no Google review needed)
+  - **Test users → + Add users**: add both Google accounts (yours + Cathy's). Only these accounts can sign in.
+- **Data Access** (https://console.cloud.google.com/auth/scopes) → Add or remove scopes:
+  add `https://www.googleapis.com/auth/youtube`
 
 ## 3. OAuth client credentials
 
-Go to: https://console.cloud.google.com/apis/credentials → Create Credentials → OAuth client ID
+Go to: https://console.cloud.google.com/auth/clients → **Create client**
 
 - Application type: **Web application**
 - Authorized redirect URIs: `https://<your-app-url>/auth/google/callback`  
