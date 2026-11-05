@@ -19,7 +19,7 @@ gcloud billing projects link <PROJECT_ID> --billing-account=<BILLING_ACCOUNT_ID>
 Enable the APIs:
 ```bash
 gcloud services enable run.googleapis.com firestore.googleapis.com cloudscheduler.googleapis.com \
-  cloudbuild.googleapis.com artifactregistry.googleapis.com
+  cloudbuild.googleapis.com artifactregistry.googleapis.com youtube.googleapis.com
 ```
 
 Create a Firestore database (native mode):
@@ -39,7 +39,9 @@ Go to: https://console.cloud.google.com/auth/overview → **Get started** (first
   - Publishing status: leave as **Testing** (up to 100 test users, no Google review needed)
   - **Test users → + Add users**: add both Google accounts (yours + Cathy's). Only these accounts can sign in.
 - **Data Access** (https://console.cloud.google.com/auth/scopes) → Add or remove scopes:
-  add `https://www.googleapis.com/auth/youtube`
+  tick `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile` and
+  `https://www.googleapis.com/auth/youtube` (YouTube Data API v3 — only listed once
+  `youtube.googleapis.com` is enabled; otherwise paste it under "Manually add scopes")
 
 ## 3. OAuth client credentials
 
