@@ -15,51 +15,50 @@ no server), compares it with a local snapshot and scrobbles only the new plays.
 > The earlier Cloud Run web app is kept in [`legacy/`](legacy/). It stopped working
 > because YouTube Music no longer accepts OAuth tokens from third-party apps.
 
-## Setup
+## Setup (each user, once)
 
-### 1. Last.fm API account (once, shared by everyone you give the extension to)
-
-Create one at https://www.last.fm/api/account/create (any name/description; the
-callback URL can be left empty). You get an **API key** and a **Shared secret**.
-
-These identify the *app*, not a user. Each person still connects their own Last.fm
-account in the popup; that creates their personal session key, stored only in their browser.
-
-Either:
-- copy `extension/lastfm.example.json` to `extension/lastfm.json` and fill it in
-  (git-ignored, and bundled when you zip the folder for someone), **or**
-- paste the key and secret into the popup on first use.
-
-### 2. Install the extension
+### 1. Install the extension
 
 1. Open `chrome://extensions`, enable **Developer mode** (top right).
 2. **Load unpacked** → select the `extension/` folder.
 3. Pin the extension and open its popup.
 
 The extension ID is fixed (`kdplkjkfnmnglpfepkhnacalkogpaibm`, via the `key` in
-`manifest.json`), so stored data survives reloads and moving the folder.
+`manifest.json`), so stored settings survive reloads and moving the folder.
+
+### 2. Last.fm API account
+
+Every user creates their own (free) API account and enters it in the popup:
+
+1. Go to https://www.last.fm/api/account/create (signed in to Last.fm).
+   Any application name and description; leave the callback URL empty.
+2. Copy the **API key** and **Shared secret** into the popup → **Save**.
+   The extension checks them with Last.fm before saving. They are stored only in
+   this browser (`chrome.storage.local`) and are never part of the extension files.
 
 ### 3. Connect
 
 1. Be signed in to https://music.youtube.com in this Chrome profile (with the account
    whose history you want to scrobble). The popup shows "✓ Signed in".
-2. Click **Connect Last.fm** and approve. This immediately runs once to take the
-   history snapshot.
+2. Click **Connect Last.fm** and approve. This creates your personal session key and
+   immediately runs once to take the history snapshot.
 3. From then on new plays are scrobbled daily, or whenever you click **Run now**.
+
+To change the API account later use the **Last.fm API key** link at the bottom of the
+popup (changing the key disconnects Last.fm; just connect again).
 
 ## Sharing with someone else
 
 ```bash
-npm run package        # creates ytm-scrobbler.zip from extension/ (includes lastfm.json if present)
+npm run package        # creates ytm-scrobbler.zip from extension/
 ```
 
-Send the zip; they unzip it somewhere permanent and follow step 2–3 above.
-To update: replace the folder contents and click the reload icon on `chrome://extensions`
-(their connection and snapshot are kept).
+The zip contains no credentials. Send it; they unzip it somewhere permanent and do the
+setup above with their own Last.fm API account. To update: replace the folder contents
+and click the reload icon on `chrome://extensions` (settings and snapshot are kept).
 
-A Chrome Web Store listing (unlisted, $5 one-time developer fee) would give automatic
-updates, but then **don't bundle `lastfm.json`**, since anyone with the link could
-download the package; users would paste the API key/secret into the popup instead.
+Since the package holds no secrets, it could also be published as an unlisted
+Chrome Web Store item ($5 one-time developer fee) to get automatic updates.
 
 ## Development
 

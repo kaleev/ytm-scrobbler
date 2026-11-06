@@ -16,7 +16,8 @@ input { display: block; width: 100%; box-sizing: border-box; margin: 4px 0; padd
 .muted { color: #777; font-size: 12px; }
 .link { display: inline-block; margin-top: 6px; color: #5b46d6; }
 #message { margin: 4px 0; min-height: 18px; }
-#message.error { color: #c62828; }
+#message.error, .error-text { color: #c62828; }
+.error-text { font-size: 12px; min-height: 0; }
 ol { margin: 0; padding-left: 18px; color: #444; }
 footer { text-align: center; padding: 4px 0 10px; }
 footer a { text-decoration: none; }

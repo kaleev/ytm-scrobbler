@@ -31,7 +31,8 @@ async function refresh() {
   const needApi = !s.api || showApiForm;
   $("api-form").classList.toggle("hidden", !needApi);
   $("lfm-row").classList.toggle("hidden", needApi);
-  if (s.api && showApiForm) $("api-key").value = s.api.apiKey;
+  if (s.api && showApiForm && !$("api-key").value) $("api-key").value = s.api.apiKey;
+  $("api-cancel").classList.toggle("hidden", !s.api);
   chip($("lfm-status"), !!s.lastfm, s.lastfm ? `✓ ${s.lastfm.name}` : "✗ Not connected");
   $("lfm-connect").classList.toggle("hidden", !!s.lastfm);
   $("lfm-disconnect").classList.toggle("hidden", !s.lastfm);
@@ -65,9 +66,29 @@ $("run-now").onclick = () => action($("run-now"), "runNow", "Running…");
 $("lfm-connect").onclick = () => action($("lfm-connect"), "connectLastfm", "Waiting for Last.fm…");
 $("lfm-disconnect").onclick = () => action($("lfm-disconnect"), "disconnectLastfm", "…");
 $("api-save").onclick = async () => {
-  const r = await send("saveApi", { apiKey: $("api-key").value, secret: $("api-secret").value });
-  if (r?.error) return showMessage(r.message, true);
+  const btn = $("api-save");
+  btn.disabled = true;
+  btn.textContent = "Checking…";
+  $("api-error").textContent = "";
+  try {
+    const r = await send("saveApi", { apiKey: $("api-key").value, secret: $("api-secret").value });
+    if (r?.error) {
+      $("api-error").textContent = r.message;
+      return;
+    }
+    showApiForm = false;
+    $("api-key").value = "";
+    $("api-secret").value = "";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Save";
+    refresh();
+  }
+};
+$("api-cancel").onclick = () => {
   showApiForm = false;
+  $("api-error").textContent = "";
+  $("api-key").value = "";
   $("api-secret").value = "";
   refresh();
 };

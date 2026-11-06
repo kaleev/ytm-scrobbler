@@ -19,10 +19,18 @@
   <section class="card">
     <h2>Last.fm</h2>
     <div id="api-form" class="hidden">
-      <p class="hint">Enter your Last.fm API account (<a href="https://www.last.fm/api/account/create" target="_blank">create one</a>).</p>
-      <input id="api-key" placeholder="API key" autocomplete="off">
-      <input id="api-secret" placeholder="Shared secret" autocomplete="off" type="password">
-      <button id="api-save">Save</button>
+      <p class="hint">
+        One-time setup: <a href="https://www.last.fm/api/account/create" target="_blank">create a Last.fm API account</a>
+        (any name and description; leave the callback URL empty), then paste its
+        <b>API key</b> and <b>Shared secret</b> here. They stay in this browser only.
+      </p>
+      <input id="api-key" placeholder="API key" autocomplete="off" spellcheck="false">
+      <input id="api-secret" placeholder="Shared secret" autocomplete="off" spellcheck="false" type="password">
+      <div class="row">
+        <button id="api-save">Save</button>
+        <button id="api-cancel" class="secondary hidden">Cancel</button>
+      </div>
+      <div id="api-error" class="error-text"></div>
     </div>
     <div id="lfm-row" class="row hidden">
       <div id="lfm-status" class="chip">…</div>

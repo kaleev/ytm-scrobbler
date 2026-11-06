@@ -73,3 +73,11 @@ test("getSession", async () => {
   const fetchFn = async () => jsonResp({ session: { key: "SK", name: "alice" } });
   assert.deepEqual(await lastfm.getSession("tok", { apiKey: "k", secret: "s", fetchFn }), { key: "SK", name: "alice" });
 });
+
+test("validateCredentials maps key/secret errors", async () => {
+  const opts = (error) => ({ apiKey: "k", secret: "s", fetchFn: async () => jsonResp(error ? { error, message: "x" } : { token: "t" }) });
+  await lastfm.validateCredentials(opts(null));
+  await assert.rejects(lastfm.validateCredentials(opts(10)), /Invalid Last.fm API key/);
+  await assert.rejects(lastfm.validateCredentials(opts(13)), /Invalid Last.fm shared secret/);
+  await assert.rejects(lastfm.validateCredentials(opts(11)), /error 11/);
+});

@@ -12,18 +12,10 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 const get = async (key, fallback) => (await chrome.storage.local.get(key))[key] ?? fallback;
 const set = (key, value) => chrome.storage.local.set({ [key]: value });
 
+// Each user enters their own Last.fm API account in the popup; stored only in this browser.
 async function apiCredentials() {
   const stored = await get("lastfmApi", null);
-  if (stored?.apiKey && stored?.secret) return stored;
-  try {
-    // optional, git-ignored file shipped inside the extension folder
-    const r = await fetch(chrome.runtime.getURL("lastfm.json"));
-    if (r.ok) {
-      const { apiKey, secret } = await r.json();
-      if (apiKey && secret) return { apiKey, secret, fromFile: true };
-    }
-  } catch {}
-  return null;
+  return stored?.apiKey && stored?.secret ? stored : null;
 }
 
 // ---------- YouTube Music ----------
@@ -131,7 +123,7 @@ async function status() {
   return {
     ytmSignedIn: Object.keys(cookies).length > 0,
     lastfm: session ? { name: session.name } : null,
-    api: api ? { apiKey: api.apiKey, fromFile: !!api.fromFile } : null,
+    api: api ? { apiKey: api.apiKey } : null,
     lastRunAt: state.lastRunAt || null,
     lastAttemptAt: state.lastAttemptAt || null,
     lastMessage: state.lastMessage || null,
@@ -167,8 +159,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       return { ok: true };
     },
     saveApi: async () => {
-      if (!msg.apiKey || !msg.secret) throw new Error("Both API key and secret are required");
-      await set("lastfmApi", { apiKey: msg.apiKey.trim(), secret: msg.secret.trim() });
+      const apiKey = (msg.apiKey || "").trim();
+      const secret = (msg.secret || "").trim();
+      if (!apiKey || !secret) throw new Error("Both API key and shared secret are required");
+      await lastfm.validateCredentials({ apiKey, secret });
+      const previous = await get("lastfmApi", null);
+      await set("lastfmApi", { apiKey, secret });
+      // Last.fm sessions belong to the API key that created them
+      if (previous?.apiKey !== apiKey) await chrome.storage.local.remove("lastfmSession");
       return { ok: true };
     },
     resetSnapshot: async () => {

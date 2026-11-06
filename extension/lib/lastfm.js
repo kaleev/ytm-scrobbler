@@ -46,6 +46,20 @@ export function authUrl(apiKey, callbackUrl) {
   return `${AUTH_URL}?${new URLSearchParams({ api_key: apiKey, cb: callbackUrl })}`;
 }
 
+/**
+ * Check an API key + shared secret pair. auth.getToken is signed, so Last.fm
+ * rejects a wrong key (error 10) as well as a wrong secret (error 13).
+ */
+export async function validateCredentials(opts) {
+  try {
+    await call("auth.getToken", {}, opts);
+  } catch (e) {
+    if (e.code === 10) throw new LastfmError("Invalid Last.fm API key", 10);
+    if (e.code === 13) throw new LastfmError("Invalid Last.fm shared secret", 13);
+    throw e;
+  }
+}
+
 /** Exchange the token from the web-auth redirect for a permanent session. */
 export async function getSession(token, opts) {
   const body = await call("auth.getSession", { token }, opts);
