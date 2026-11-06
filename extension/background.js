@@ -78,7 +78,7 @@ async function run({ force }) {
         scrobble: (tracks) => lastfm.scrobble(tracks, { ...api, sessionKey: session.key }),
       });
       await set("state", { ...result.state, lastMessage: result.message });
-      await setBadge(result.scrobbled ? String(result.scrobbled) : "", "#1f8a4c");
+      await setBadge("", null); // counts are shown in the popup only; clear any earlier error mark
       return { message: result.message };
     } catch (e) {
       const message = e?.message || String(e);
