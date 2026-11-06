@@ -1,0 +1,75 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { md5 } from "../extension/lib/md5.js";
+import * as lastfm from "../extension/lib/lastfm.js";
+
+const nodeMd5 = (s) => createHash("md5").update(s, "utf8").digest("hex");
+
+test("md5 matches node crypto", () => {
+  for (const s of ["", "a", "abc", "The quick brown fox jumps over the lazy dog", "x".repeat(55), "x".repeat(56),
+    "x".repeat(64), "x".repeat(1000), "Björk — Jóga 日本語 🎵"]) {
+    assert.equal(md5(s), nodeMd5(s), JSON.stringify(s.slice(0, 20)));
+  }
+});
+
+test("sign sorts keys and excludes format/callback", () => {
+  assert.equal(lastfm.sign({ b: "2", a: "1", format: "json", callback: "x" }, "secret"), nodeMd5("a1b2secret"));
+});
+
+const jsonResp = (body, status = 200) => ({ status, json: async () => body });
+
+test("call adds session, signature and format", async () => {
+  let sent;
+  const fetchFn = async (url, init) => { sent = Object.fromEntries(new URLSearchParams(init.body)); return jsonResp({ ok: 1 }); };
+  const body = await lastfm.call("m", { x: "1" }, { apiKey: "key", secret: "sec", sessionKey: "sk", fetchFn });
+  assert.deepEqual(body, { ok: 1 });
+  assert.equal(sent.sk, "sk");
+  assert.equal(sent.format, "json");
+  const { api_sig, format, ...unsigned } = sent;
+  assert.equal(api_sig, lastfm.sign(unsigned, "sec"));
+});
+
+test("call raises on API error with code", async () => {
+  const fetchFn = async () => jsonResp({ error: 9, message: "Invalid session key" });
+  await assert.rejects(lastfm.call("m", {}, { apiKey: "k", secret: "s", fetchFn }), (e) => e.code === 9);
+});
+
+test("call raises on non-JSON", async () => {
+  const fetchFn = async () => ({ status: 502, json: async () => { throw new SyntaxError("x"); } });
+  await assert.rejects(lastfm.call("m", {}, { apiKey: "k", secret: "s", fetchFn }), /HTTP 502/);
+});
+
+test("scrobble batches by 50 and sums results", async () => {
+  const sizes = [];
+  const fetchFn = async (url, init) => {
+    const p = new URLSearchParams(init.body);
+    sizes.push([...p.keys()].filter((k) => k.startsWith("artist[")).length);
+    assert.equal(p.get("method"), "track.scrobble");
+    return jsonResp({ scrobbles: { "@attr": { accepted: "40", ignored: "1" } } });
+  };
+  const tracks = Array.from({ length: 120 }, (_, i) => ({ artist: "A", track: `T${i}`, timestamp: i }));
+  assert.deepEqual(await lastfm.scrobble(tracks, { apiKey: "k", secret: "s", sessionKey: "sk", fetchFn }), { accepted: 120, ignored: 3 });
+  assert.deepEqual(sizes, [50, 50, 20]);
+});
+
+test("scrobble optional fields", async () => {
+  let p;
+  const fetchFn = async (url, init) => { p = new URLSearchParams(init.body); return jsonResp({}); };
+  await lastfm.scrobble([{ artist: "A", track: "T", timestamp: 5, album: "Al", duration: 180 }], { apiKey: "k", secret: "s", sessionKey: "sk", fetchFn });
+  assert.equal(p.get("album[0]"), "Al");
+  assert.equal(p.get("duration[0]"), "180");
+  assert.equal(p.get("timestamp[0]"), "5");
+});
+
+test("authUrl", () => {
+  const u = new URL(lastfm.authUrl("KEY", "https://id.chromiumapp.org/lastfm"));
+  assert.equal(u.origin + u.pathname, "https://www.last.fm/api/auth/");
+  assert.equal(u.searchParams.get("api_key"), "KEY");
+  assert.equal(u.searchParams.get("cb"), "https://id.chromiumapp.org/lastfm");
+});
+
+test("getSession", async () => {
+  const fetchFn = async () => jsonResp({ session: { key: "SK", name: "alice" } });
+  assert.deepEqual(await lastfm.getSession("tok", { apiKey: "k", secret: "s", fetchFn }), { key: "SK", name: "alice" });
+});

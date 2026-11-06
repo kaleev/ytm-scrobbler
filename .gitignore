@@ -7,3 +7,6 @@ venv/
 .env
 *.env
 .pytest_cache/
+extension/lastfm.json
+node_modules/
+*.zip

@@ -1,0 +1,9 @@
+{
+  "name": "ytm-scrobbler",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\"",
+    "package": "cd extension && zip -r ../ytm-scrobbler.zip . -x '*.DS_Store' 'lastfm.example.json'"
+  }
+}

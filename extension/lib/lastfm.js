@@ -1,0 +1,75 @@
+// Minimal Last.fm API client: signing, web-auth session, batch scrobbling.
+import { md5 } from "./md5.js";
+
+export const API_URL = "https://ws.audioscrobbler.com/2.0/";
+export const AUTH_URL = "https://www.last.fm/api/auth/";
+
+export class LastfmError extends Error {
+  constructor(message, code = null) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export function sign(params, secret) {
+  const raw = Object.keys(params)
+    .filter((k) => k !== "format" && k !== "callback")
+    .sort()
+    .map((k) => `${k}${params[k]}`)
+    .join("");
+  return md5(raw + secret);
+}
+
+export async function call(method, params, { apiKey, secret, sessionKey = null, fetchFn = fetch }) {
+  const data = { method, api_key: apiKey, ...params };
+  if (sessionKey) data.sk = sessionKey;
+  data.api_sig = sign(data, secret);
+  data.format = "json";
+  const resp = await fetchFn(API_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(data).toString(),
+  });
+  let body;
+  try {
+    body = await resp.json();
+  } catch {
+    throw new LastfmError(`${method}: HTTP ${resp.status}, non-JSON response`);
+  }
+  if (body && body.error) {
+    throw new LastfmError(`${method}: error ${body.error}: ${body.message}`, Number(body.error));
+  }
+  return body;
+}
+
+export function authUrl(apiKey, callbackUrl) {
+  return `${AUTH_URL}?${new URLSearchParams({ api_key: apiKey, cb: callbackUrl })}`;
+}
+
+/** Exchange the token from the web-auth redirect for a permanent session. */
+export async function getSession(token, opts) {
+  const body = await call("auth.getSession", { token }, opts);
+  return { key: body.session.key, name: body.session.name };
+}
+
+/** Scrobble tracks ({artist, track, timestamp, album?, duration?}). Returns {accepted, ignored}. */
+export async function scrobble(tracks, opts) {
+  let accepted = 0;
+  let ignored = 0;
+  for (let start = 0; start < tracks.length; start += 50) {
+    // API limit: 50 per request
+    const params = {};
+    tracks.slice(start, start + 50).forEach((tr, i) => {
+      params[`artist[${i}]`] = tr.artist;
+      params[`track[${i}]`] = tr.track;
+      params[`timestamp[${i}]`] = String(tr.timestamp);
+      if (tr.album) params[`album[${i}]`] = tr.album;
+      if (tr.duration) params[`duration[${i}]`] = String(tr.duration);
+    });
+    const body = await call("track.scrobble", params, opts);
+    const attr = (body.scrobbles && body.scrobbles["@attr"]) || {};
+    accepted += Number(attr.accepted || 0);
+    ignored += Number(attr.ignored || 0);
+  }
+  return { accepted, ignored };
+}
