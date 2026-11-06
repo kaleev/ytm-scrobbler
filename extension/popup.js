@@ -21,6 +21,7 @@ function showMessage(text, isError) {
 }
 
 let showApiForm = false;
+let pollTimer = null;
 
 async function refresh() {
   const s = await send("status");
@@ -33,10 +34,16 @@ async function refresh() {
   $("lfm-row").classList.toggle("hidden", needApi);
   if (s.api && showApiForm && !$("api-key").value) $("api-key").value = s.api.apiKey;
   $("api-cancel").classList.toggle("hidden", !s.api);
-  chip($("lfm-status"), !!s.lastfm, s.lastfm ? `✓ ${s.lastfm.name}` : "✗ Not connected");
+  chip($("lfm-status"), !!s.lastfm, s.lastfm ? `✓ ${s.lastfm.name}` : s.lastfmPending ? "… Waiting for approval" : "✗ Not connected");
   $("lfm-connect").classList.toggle("hidden", !!s.lastfm);
+  $("lfm-connect").textContent = s.lastfmPending ? "Open Last.fm again" : "Connect Last.fm";
+  $("lfm-pending").classList.toggle("hidden", !s.lastfmPending);
+  clearTimeout(pollTimer);
+  if (s.lastfmPending) pollTimer = setTimeout(refresh, 2000);
   $("lfm-disconnect").classList.toggle("hidden", !s.lastfm);
 
+  const since = s.trackingSince ? `Tracking since ${new Date(s.trackingSince * 1000).toLocaleString()} · ` : "";
+  $("tracking").textContent = s.hasSnapshot ? `${since}snapshot of ${s.snapshotSize} plays` : "";
   $("last-run").textContent = `Last successful run: ${ago(s.lastRunAt)}`;
   if (!$("message").dataset.sticky) showMessage(s.lastMessage, !!s.lastError);
   $("run-now").disabled = !s.lastfm;
@@ -63,7 +70,7 @@ async function action(button, type, busyText) {
 }
 
 $("run-now").onclick = () => action($("run-now"), "runNow", "Running…");
-$("lfm-connect").onclick = () => action($("lfm-connect"), "connectLastfm", "Waiting for Last.fm…");
+$("lfm-connect").onclick = () => action($("lfm-connect"), "connectLastfm", "Opening Last.fm…");
 $("lfm-disconnect").onclick = () => action($("lfm-disconnect"), "disconnectLastfm", "…");
 $("api-save").onclick = async () => {
   const btn = $("api-save");

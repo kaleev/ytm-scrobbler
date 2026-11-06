@@ -29,7 +29,7 @@ export async function runOnce(state, now, deps) {
   }
   if (state.snapshot == null) {
     return {
-      state: { ...base, snapshot: ids, lastCheck: now, lastRunAt: now },
+      state: { ...base, snapshot: ids, lastCheck: now, lastRunAt: now, trackingSince: now },
       message: `First run — saved a snapshot of ${ids.length} history entries; new plays will be scrobbled from now on`,
       scrobbled: 0,
     };

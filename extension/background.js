@@ -101,24 +101,74 @@ async function setBadge(text, color) {
 }
 
 // ---------- Last.fm auth ----------
+// Desktop-style flow: get a token, open last.fm's approval page in a normal tab
+// (the user can log in there first), then exchange the token once approved.
+// We try to complete when that tab navigates or closes, and whenever the popup asks
+// for status, so it doesn't matter which page last.fm ends up on.
 
-async function connectLastfm() {
+const PENDING_TTL = 3600; // Last.fm tokens are valid for 60 minutes
+
+async function startLastfmConnect() {
   const api = await apiCredentials();
   if (!api) throw new Error("Set your Last.fm API key first");
-  const redirect = chrome.identity.getRedirectURL("lastfm");
-  const result = await chrome.identity.launchWebAuthFlow({ url: lastfm.authUrl(api.apiKey, redirect), interactive: true });
-  const token = new URL(result).searchParams.get("token");
-  if (!token) throw new Error("Last.fm did not return a token");
-  const session = await lastfm.getSession(token, api);
-  await set("lastfmSession", session);
-  return session;
+  const token = await lastfm.getToken(api);
+  const tab = await chrome.tabs.create({ url: lastfm.authUrl(api.apiKey, token) });
+  await set("pendingAuth", { token, tabId: tab.id, createdAt: nowSec() });
+  return { pending: true, message: "Approve access in the Last.fm tab" };
 }
+
+let completing = null;
+
+/** Returns true if a pending approval was turned into a session. */
+async function completeLastfmConnect() {
+  if (completing) return completing;
+  completing = (async () => {
+    const pending = await get("pendingAuth", null);
+    if (!pending) return false;
+    if (nowSec() - pending.createdAt > PENDING_TTL) {
+      await chrome.storage.local.remove("pendingAuth");
+      return false;
+    }
+    const api = await apiCredentials();
+    if (!api) return false;
+    let session;
+    try {
+      session = await lastfm.getSession(pending.token, api);
+    } catch (e) {
+      if (e.code === lastfm.TOKEN_NOT_AUTHORIZED) return false; // not approved yet
+      await chrome.storage.local.remove("pendingAuth");
+      throw e;
+    }
+    await set("lastfmSession", session);
+    await chrome.storage.local.remove("pendingAuth");
+    chrome.tabs.remove(pending.tabId).catch(() => {});
+    run({ force: true }); // first run takes the history snapshot
+    return true;
+  })();
+  try {
+    return await completing;
+  } finally {
+    completing = null;
+  }
+}
+
+async function onAuthTabEvent(tabId) {
+  const pending = await get("pendingAuth", null);
+  if (pending?.tabId === tabId) completeLastfmConnect().catch(() => {});
+}
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (info.status === "complete") onAuthTabEvent(tabId);
+});
+chrome.tabs.onRemoved.addListener((tabId) => onAuthTabEvent(tabId));
 
 // ---------- status for popup ----------
 
 async function status() {
-  const [state, session, api, cookies] = await Promise.all([
-    get("state", {}), get("lastfmSession", null), apiCredentials(), ytmCookies(),
+  try {
+    await completeLastfmConnect();
+  } catch {}
+  const [state, session, api, cookies, pending] = await Promise.all([
+    get("state", {}), get("lastfmSession", null), apiCredentials(), ytmCookies(), get("pendingAuth", null),
   ]);
   return {
     ytmSignedIn: Object.keys(cookies).length > 0,
@@ -128,7 +178,10 @@ async function status() {
     lastAttemptAt: state.lastAttemptAt || null,
     lastMessage: state.lastMessage || null,
     lastError: state.lastError || null,
+    lastfmPending: !session && !!pending,
     hasSnapshot: state.snapshot != null,
+    snapshotSize: state.snapshot?.length || 0,
+    trackingSince: state.trackingSince || null,
     recent: (state.recent || []).slice(-10).reverse(),
   };
 }
@@ -150,12 +203,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const handlers = {
     status: () => status(),
     runNow: () => run({ force: true }),
-    connectLastfm: async () => {
-      await connectLastfm();
-      return run({ force: true }); // first run takes the history snapshot
-    },
+    connectLastfm: () => startLastfmConnect(),
     disconnectLastfm: async () => {
-      await chrome.storage.local.remove("lastfmSession");
+      await chrome.storage.local.remove(["lastfmSession", "pendingAuth"]);
       return { ok: true };
     },
     saveApi: async () => {

@@ -35,6 +35,7 @@
     <div id="lfm-row" class="row hidden">
       <div id="lfm-status" class="chip">…</div>
       <button id="lfm-connect" class="hidden">Connect Last.fm</button>
+      <div id="lfm-pending" class="hint hidden">Approve access in the Last.fm tab (log in there first if needed), then come back here.</div>
       <button id="lfm-disconnect" class="secondary small hidden">Disconnect</button>
     </div>
   </section>
@@ -42,6 +43,7 @@
   <section class="card">
     <h2>Scrobbling</h2>
     <p class="hint">Runs automatically on browser start and at most once a day.</p>
+    <div id="tracking" class="muted"></div>
     <div id="last-run" class="muted"></div>
     <div id="message"></div>
     <button id="run-now">Run now</button>

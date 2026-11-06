@@ -28,6 +28,7 @@ test("first run only snapshots", async () => {
   const d = deps([song("a"), song("b")]);
   const r = await runOnce({}, NOW, d);
   assert.deepEqual(r.state.snapshot, ["a", "b"]);
+  assert.equal(r.state.trackingSince, NOW);
   assert.equal(r.scrobbled, 0);
   assert.equal(d.calls.length, 0);
   assert.match(r.message, /First run/);

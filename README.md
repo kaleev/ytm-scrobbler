@@ -40,8 +40,10 @@ Every user creates their own (free) API account and enters it in the popup:
 
 1. Be signed in to https://music.youtube.com in this Chrome profile (with the account
    whose history you want to scrobble). The popup shows "✓ Signed in".
-2. Click **Connect Last.fm** and approve. This creates your personal session key and
-   immediately runs once to take the history snapshot.
+2. Click **Connect Last.fm**. Last.fm's approval page opens in a new tab (log in there
+   first if needed) → **Yes, allow access**. The extension picks this up, closes the tab,
+   stores your personal session key and immediately runs once to take the history snapshot.
+   Plays already in your history at that moment are *not* scrobbled; everything after is.
 3. From then on new plays are scrobbled daily, or whenever you click **Run now**.
 
 To change the API account later use the **Last.fm API key** link at the bottom of the

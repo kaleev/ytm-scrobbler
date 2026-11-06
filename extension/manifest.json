@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Scrobbles your YouTube Music play history (from any device) to Last.fm, once a day.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1pVZMe930x0YBnLrQGwEBqzGCXzBzqQTX0c19VEFjhSo4ECUm8hWo02n7AVCneIKsiWPUDrZFQTTLQ4WvwuByxDAcK9YubqvNXwk7ecpxH9K6nxvZIUztJA2TncyJHDeeEhc3P7XNW5mzJZcvAdIpMDAxHQBuh120VKXbu3MQ6SWdHsOdEY8G05nT5ME4NNGV7bJInxwhVR9vB/e1K6UC/Or/YiiXpchVHEMIYnZqk8otSlMD3zX78jE0WKlXwU6AqgYMcwtTrPjkv4QV7oKjDnsfaIYXNl1IeTRk8Pp32004ILrtHED4k1OHX6cRWlwZHgiwUuWYSFiRgbb7IEpmwIDAQAB",
-  "permissions": ["storage", "alarms", "cookies", "identity", "declarativeNetRequestWithHostAccess"],
+  "permissions": ["storage", "alarms", "cookies", "declarativeNetRequestWithHostAccess"],
   "host_permissions": ["https://music.youtube.com/*", "https://ws.audioscrobbler.com/*"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {

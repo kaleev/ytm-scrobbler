@@ -42,9 +42,18 @@ export async function call(method, params, { apiKey, secret, sessionKey = null, 
   return body;
 }
 
-export function authUrl(apiKey, callbackUrl) {
-  return `${AUTH_URL}?${new URLSearchParams({ api_key: apiKey, cb: callbackUrl })}`;
+/** Desktop-style auth: get a request token, then let the user approve it on last.fm. */
+export async function getToken(opts) {
+  return (await call("auth.getToken", {}, opts)).token;
 }
+
+export function authUrl(apiKey, token) {
+  return `${AUTH_URL}?${new URLSearchParams({ api_key: apiKey, token })}`;
+}
+
+// auth.getSession errors while the user hasn't approved yet / token no longer usable
+export const TOKEN_NOT_AUTHORIZED = 14;
+export const TOKEN_EXPIRED = 15;
 
 /**
  * Check an API key + shared secret pair. auth.getToken is signed, so Last.fm
@@ -60,7 +69,7 @@ export async function validateCredentials(opts) {
   }
 }
 
-/** Exchange the token from the web-auth redirect for a permanent session. */
+/** Exchange an approved token for a permanent session. */
 export async function getSession(token, opts) {
   const body = await call("auth.getSession", { token }, opts);
   return { key: body.session.key, name: body.session.name };

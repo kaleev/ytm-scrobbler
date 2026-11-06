@@ -62,11 +62,23 @@ test("scrobble optional fields", async () => {
   assert.equal(p.get("timestamp[0]"), "5");
 });
 
-test("authUrl", () => {
-  const u = new URL(lastfm.authUrl("KEY", "https://id.chromiumapp.org/lastfm"));
+test("authUrl carries the request token", () => {
+  const u = new URL(lastfm.authUrl("KEY", "TOK"));
   assert.equal(u.origin + u.pathname, "https://www.last.fm/api/auth/");
   assert.equal(u.searchParams.get("api_key"), "KEY");
-  assert.equal(u.searchParams.get("cb"), "https://id.chromiumapp.org/lastfm");
+  assert.equal(u.searchParams.get("token"), "TOK");
+});
+
+test("getToken", async () => {
+  let method;
+  const fetchFn = async (url, init) => { method = new URLSearchParams(init.body).get("method"); return jsonResp({ token: "T1" }); };
+  assert.equal(await lastfm.getToken({ apiKey: "k", secret: "s", fetchFn }), "T1");
+  assert.equal(method, "auth.getToken");
+});
+
+test("getSession before approval raises TOKEN_NOT_AUTHORIZED", async () => {
+  const fetchFn = async () => jsonResp({ error: 14, message: "Unauthorized Token" });
+  await assert.rejects(lastfm.getSession("t", { apiKey: "k", secret: "s", fetchFn }), (e) => e.code === lastfm.TOKEN_NOT_AUTHORIZED);
 });
 
 test("getSession", async () => {
