@@ -7,14 +7,14 @@ h2 { font-size: 13px; margin: 0 0 6px; color: #333; }
 .chip { display: inline-block; padding: 2px 9px; border-radius: 99px; font-weight: 600; font-size: 12px; background: #eee; }
 .chip.ok { background: #e7f5ec; color: #1f8a4c; }
 .chip.bad { background: #fdecea; color: #c62828; }
-button { border: 0; border-radius: 7px; padding: 7px 14px; background: #5b46d6; color: #fff; font: inherit; font-weight: 600; cursor: pointer; margin-top: 6px; }
+button { border: 0; border-radius: 7px; padding: 7px 14px; background: #d51007; color: #fff; font: inherit; font-weight: 600; cursor: pointer; margin-top: 6px; }
 button.secondary { background: #444; }
 button.small { padding: 3px 10px; margin-top: 0; font-size: 12px; }
 button:disabled { opacity: .6; cursor: default; }
 input { display: block; width: 100%; box-sizing: border-box; margin: 4px 0; padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font: inherit; }
 .hint { color: #666; margin: 0 0 6px; font-size: 12px; }
 .muted { color: #777; font-size: 12px; }
-.link { display: inline-block; margin-top: 6px; color: #5b46d6; }
+.link { display: inline-block; margin-top: 6px; color: #d51007; }
 #message { margin: 4px 0; min-height: 18px; }
 #message.error, .error-text { color: #c62828; }
 .error-text { font-size: 12px; min-height: 0; }
