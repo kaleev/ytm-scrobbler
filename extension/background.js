@@ -5,6 +5,7 @@ import * as yandex from "./lib/yandex.js";
 import { isDue, migrateState, runAll, yandexAdapter, ytmAdapter } from "./lib/runner.js";
 
 const ALARM = "scrobble-check";
+const ALARM_MINUTES = 60;
 const ORIGIN_RULE_ID = 1;
 const nowSec = () => Math.floor(Date.now() / 1000);
 
@@ -301,7 +302,11 @@ async function status() {
 // persist, so make sure ours exists whenever the service worker starts, not only on
 // install/browser start.
 async function ensureAlarm() {
-  if (!(await chrome.alarms.get(ALARM))) await chrome.alarms.create(ALARM, { periodInMinutes: 60 });
+  const alarm = await chrome.alarms.get(ALARM);
+  // (re)create if missing or if its period differs (e.g. left over from a test build)
+  if (alarm?.periodInMinutes !== ALARM_MINUTES) {
+    await chrome.alarms.create(ALARM, { periodInMinutes: ALARM_MINUTES });
+  }
 }
 ensureAlarm();
 
