@@ -296,11 +296,18 @@ async function status() {
 
 // ---------- wiring ----------
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.alarms.create(ALARM, { periodInMinutes: 60 });
-});
-chrome.runtime.onStartup.addListener(() => {
-  chrome.alarms.create(ALARM, { periodInMinutes: 60 });
+// Hourly check; whether a run is due is decided by wall-clock time (isDue), so time
+// asleep counts and a missed alarm fires once on wake. Chrome doesn't guarantee alarms
+// persist, so make sure ours exists whenever the service worker starts, not only on
+// install/browser start.
+async function ensureAlarm() {
+  if (!(await chrome.alarms.get(ALARM))) await chrome.alarms.create(ALARM, { periodInMinutes: 60 });
+}
+ensureAlarm();
+
+chrome.runtime.onInstalled.addListener(() => ensureAlarm());
+chrome.runtime.onStartup.addListener(async () => {
+  await ensureAlarm();
   run({ force: false });
 });
 chrome.alarms.onAlarm.addListener((alarm) => {
