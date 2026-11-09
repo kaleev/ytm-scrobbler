@@ -14,6 +14,24 @@
     <h2>YouTube Music</h2>
     <div id="ytm-status" class="chip">…</div>
     <a id="ytm-signin" class="link hidden" href="https://music.youtube.com" target="_blank">Sign in at music.youtube.com</a>
+    <div id="ytm-info" class="muted"></div>
+  </section>
+
+  <section class="card">
+    <h2>Yandex Music</h2>
+    <div class="row">
+      <div id="ya-status" class="chip">…</div>
+      <button id="ya-connect" class="hidden">Connect Yandex Music</button>
+      <button id="ya-disconnect" class="secondary small hidden">Disconnect</button>
+    </div>
+    <div id="ya-pending" class="hint hidden">Click <b>Allow</b> in the Yandex tab (log in there first if needed); it closes by itself.</div>
+    <div id="ya-error" class="error-text"></div>
+    <div id="ya-info" class="muted"></div>
+    <a href="#" id="ya-paste-toggle" class="muted small-link hidden">Paste a token instead</a>
+    <div id="ya-paste" class="hidden">
+      <input id="ya-token" placeholder="Token or music.yandex.ru/#access_token=… URL" autocomplete="off" spellcheck="false" type="password">
+      <button id="ya-token-save" class="small">Save token</button>
+    </div>
   </section>
 
   <section class="card">
@@ -42,8 +60,7 @@
 
   <section class="card">
     <h2>Scrobbling</h2>
-    <p class="hint">Runs automatically on browser start and at most once a day.</p>
-    <div id="tracking" class="muted"></div>
+    <p class="hint">Runs automatically on browser start and at most once a day, for every connected service.</p>
     <div id="last-run" class="muted"></div>
     <div id="message"></div>
     <button id="run-now">Run now</button>
@@ -56,7 +73,7 @@
 
   <footer>
     <a href="#" id="edit-api" class="muted">Last.fm API key</a> ·
-    <a href="#" id="reset" class="muted">Reset snapshot</a>
+    <a href="#" id="reset" class="muted">Reset snapshots</a>
   </footer>
   <script type="module" src="popup.js"></script>
 </body>

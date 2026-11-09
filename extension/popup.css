@@ -22,3 +22,9 @@ ol { margin: 0; padding-left: 18px; color: #444; }
 footer { text-align: center; padding: 4px 0 10px; }
 footer a { text-decoration: none; }
 .hidden { display: none !important; }
+.muted { white-space: pre-line; margin-top: 4px; }
+.small-link { display: inline-block; margin-top: 4px; }
+#ya-paste { margin-top: 4px; }
+#message { white-space: pre-line; }
+.tag { display: inline-block; font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 4px; color: #fff; background: #d51007; vertical-align: 1px; }
+.tag.yandex { background: #f2b600; color: #111; }

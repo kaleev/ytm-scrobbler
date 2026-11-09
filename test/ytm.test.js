@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { authorizationHeader, clientVersion, fetchHistory, parseDuration, parseHistory, YtmError } from "../extension/lib/ytm.js";
+import { authorizationHeader, clientVersion, fetchHistory, parseDuration, parseHistory } from "../extension/lib/ytm.js";
+import { AuthError } from "../extension/lib/errors.js";
 import { item, response, shelf } from "./fixtures/history.js";
 
 const sha1 = (s) => createHash("sha1").update(s).digest("hex");
@@ -39,8 +40,8 @@ test("notifier shelf (e.g. history paused) raises", () => {
   assert.throws(() => parseHistory(r), /history is paused/);
 });
 
-test("unexpected response raises", () => {
-  assert.throws(() => parseHistory({ responseContext: {} }), YtmError);
+test("response without history (signed out) is a login error", () => {
+  assert.throws(() => parseHistory({ responseContext: {} }), AuthError);
 });
 
 test("parseDuration", () => {
@@ -56,8 +57,8 @@ test("authorization header matches web client format", async () => {
   assert.equal(h, `SAPISIDHASH 1700000000_${sha1(`1700000000 abc ${origin}`)} SAPISID3PHASH 1700000000_${sha1(`1700000000 xyz ${origin}`)}`);
 });
 
-test("authorization header without cookies -> not signed in", async () => {
-  await assert.rejects(authorizationHeader({}, 1), /Not signed in/);
+test("authorization header without cookies -> login error", async () => {
+  await assert.rejects(authorizationHeader({}, 1), (e) => e instanceof AuthError && /Not signed in/.test(e.message));
 });
 
 test("clientVersion", () => assert.equal(clientVersion(new Date("2026-11-06T10:00:00Z")), "1.20261106.01.00"));
@@ -75,7 +76,12 @@ test("fetchHistory sends signed InnerTube request and parses result", async () =
   assert.equal(body.context.client.clientName, "WEB_REMIX");
 });
 
-test("fetchHistory HTTP error is descriptive", async () => {
-  const fetchFn = async () => ({ ok: false, status: 401, json: async () => ({ error: { message: "Unauthorized" } }) });
-  await assert.rejects(fetchHistory({ cookies: { SAPISID: "a" }, fetchFn }), /HTTP 401: Unauthorized.*signed in/);
+test("fetchHistory 401/403 is a login error", async () => {
+  const fetchFn = async () => ({ ok: false, status: 401, json: async () => ({}) });
+  await assert.rejects(fetchHistory({ cookies: { SAPISID: "a" }, fetchFn }), (e) => e instanceof AuthError && /expired/.test(e.message));
+});
+
+test("fetchHistory other HTTP errors are not login errors", async () => {
+  const fetchFn = async () => ({ ok: false, status: 500, json: async () => ({ error: { message: "Backend" } }) });
+  await assert.rejects(fetchHistory({ cookies: { SAPISID: "a" }, fetchFn }), (e) => !(e instanceof AuthError) && /HTTP 500: Backend/.test(e.message));
 });

@@ -5,6 +5,8 @@
 export const YTM_ORIGIN = "https://music.youtube.com";
 export const BROWSE_URL = `${YTM_ORIGIN}/youtubei/v1/browse?prettyPrint=false`;
 
+import { AuthError } from "./errors.js";
+
 export class YtmError extends Error {}
 
 // ---------- request ----------
@@ -30,7 +32,7 @@ export async function authorizationHeader(cookies, nowSec, origin = YTM_ORIGIN) 
     if (!value) continue;
     parts.push(`${name} ${nowSec}_${await sha1Hex(`${nowSec} ${value} ${origin}`)}`);
   }
-  if (!parts.length) throw new YtmError("Not signed in to music.youtube.com in this browser");
+  if (!parts.length) throw new AuthError("Not signed in to music.youtube.com in this browser");
   return parts.join(" ");
 }
 
@@ -61,13 +63,15 @@ export async function fetchHistory({ cookies, fetchFn = fetch, now = new Date() 
       browseId: "FEmusic_history",
     }),
   });
+  if (resp.status === 401 || resp.status === 403) {
+    throw new AuthError(`YouTube Music login expired (HTTP ${resp.status}) — sign in at music.youtube.com`);
+  }
   if (!resp.ok) {
     let detail = "";
     try {
       detail = (await resp.json())?.error?.message || "";
     } catch {}
-    const hint = resp.status === 401 || resp.status === 403 ? " — are you signed in to music.youtube.com?" : "";
-    throw new YtmError(`YouTube Music returned HTTP ${resp.status}${detail ? `: ${detail}` : ""}${hint}`);
+    throw new YtmError(`YouTube Music returned HTTP ${resp.status}${detail ? `: ${detail}` : ""}`);
   }
   return parseHistory(await resp.json());
 }
@@ -166,7 +170,8 @@ export function parseHistory(response) {
     "contents", "singleColumnBrowseResultsRenderer", "tabs", 0, "tabRenderer", "content", "sectionListRenderer", "contents",
   ]);
   if (!Array.isArray(sections)) {
-    throw new YtmError("Unexpected YouTube Music response — are you signed in to music.youtube.com?");
+    // a signed-out session gets a page without the history section
+    throw new AuthError("YouTube Music returned no history — you may be signed out of music.youtube.com");
   }
   const out = [];
   for (const section of sections) {

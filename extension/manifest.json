@@ -1,15 +1,38 @@
 {
   "manifest_version": 3,
   "name": "YTM Scrobbler",
-  "version": "1.0.0",
-  "description": "Scrobbles your YouTube Music play history (from any device) to Last.fm, once a day.",
+  "version": "1.1.0",
+  "description": "Scrobbles your YouTube Music and Yandex Music play history (from any device) to Last.fm, once a day.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1pVZMe930x0YBnLrQGwEBqzGCXzBzqQTX0c19VEFjhSo4ECUm8hWo02n7AVCneIKsiWPUDrZFQTTLQ4WvwuByxDAcK9YubqvNXwk7ecpxH9K6nxvZIUztJA2TncyJHDeeEhc3P7XNW5mzJZcvAdIpMDAxHQBuh120VKXbu3MQ6SWdHsOdEY8G05nT5ME4NNGV7bJInxwhVR9vB/e1K6UC/Or/YiiXpchVHEMIYnZqk8otSlMD3zX78jE0WKlXwU6AqgYMcwtTrPjkv4QV7oKjDnsfaIYXNl1IeTRk8Pp32004ILrtHED4k1OHX6cRWlwZHgiwUuWYSFiRgbb7IEpmwIDAQAB",
-  "permissions": ["storage", "alarms", "cookies", "declarativeNetRequestWithHostAccess"],
-  "host_permissions": ["https://music.youtube.com/*", "https://ws.audioscrobbler.com/*"],
-  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": [
+    "storage",
+    "alarms",
+    "cookies",
+    "notifications",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "https://music.youtube.com/*",
+    "https://ws.audioscrobbler.com/*",
+    "https://api.music.yandex.net/*",
+    "https://music.yandex.ru/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "action": {
     "default_popup": "popup.html",
-    "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png" }
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    }
   },
-  "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" }
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
 }

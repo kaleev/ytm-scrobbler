@@ -1,7 +1,8 @@
-// Service worker: scheduling, YouTube Music + Last.fm plumbing, popup messages.
+// Service worker: scheduling, music-service + Last.fm plumbing, notifications, popup messages.
 import * as lastfm from "./lib/lastfm.js";
-import { fetchHistory, YTM_ORIGIN } from "./lib/ytm.js";
-import { isDue, runOnce } from "./lib/runner.js";
+import * as ytm from "./lib/ytm.js";
+import * as yandex from "./lib/yandex.js";
+import { isDue, migrateState, runAll, yandexAdapter, ytmAdapter } from "./lib/runner.js";
 
 const ALARM = "scrobble-check";
 const ORIGIN_RULE_ID = 1;
@@ -11,6 +12,11 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 
 const get = async (key, fallback) => (await chrome.storage.local.get(key))[key] ?? fallback;
 const set = (key, value) => chrome.storage.local.set({ [key]: value });
+const remove = (keys) => chrome.storage.local.remove(keys);
+
+async function getState() {
+  return migrateState(await get("state", {}));
+}
 
 // Each user enters their own Last.fm API account in the popup; stored only in this browser.
 async function apiCredentials() {
@@ -24,7 +30,7 @@ async function ytmCookies() {
   const names = ["SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID"];
   const out = {};
   for (const name of names) {
-    const c = await chrome.cookies.get({ url: YTM_ORIGIN, name });
+    const c = await chrome.cookies.get({ url: ytm.YTM_ORIGIN, name });
     if (c) out[name] = c.value;
   }
   return out;
@@ -41,8 +47,8 @@ async function ensureOriginRule() {
       action: {
         type: "modifyHeaders",
         requestHeaders: [
-          { header: "origin", operation: "set", value: YTM_ORIGIN },
-          { header: "referer", operation: "set", value: `${YTM_ORIGIN}/` },
+          { header: "origin", operation: "set", value: ytm.YTM_ORIGIN },
+          { header: "referer", operation: "set", value: `${ytm.YTM_ORIGIN}/` },
         ],
       },
       condition: {
@@ -56,33 +62,48 @@ async function ensureOriginRule() {
 
 // ---------- run ----------
 
+function adapters() {
+  return [
+    ytmAdapter({
+      connected: async () => Object.keys(await ytmCookies()).length > 0,
+      fetchHistory: async () => {
+        await ensureOriginRule();
+        return ytm.fetchHistory({ cookies: await ytmCookies() });
+      },
+    }),
+    yandexAdapter({
+      connected: async () => !!(await get("yandexAuth", null))?.token,
+      fetchHistory: async () => yandex.fetchHistory({ token: (await get("yandexAuth", null)).token }),
+      fetchTracks: async (ids) => yandex.fetchTracks(ids, { token: (await get("yandexAuth", null)).token }),
+    }),
+  ];
+}
+
 let running = null;
 
 async function run({ force }) {
   if (running) return running;
   running = (async () => {
-    const state = await get("state", {});
+    const state = await getState();
     const now = nowSec();
     if (!force && !isDue(state, now)) return { skipped: true, message: "Not due yet" };
 
     const session = await get("lastfmSession", null);
     const api = await apiCredentials();
     if (!api || !session) {
-      const message = !api ? "Set your Last.fm API key first" : "Connect Last.fm first";
-      return { message, error: true };
+      return { message: !api ? "Set your Last.fm API key first" : "Connect Last.fm first", error: true };
     }
     try {
-      await ensureOriginRule();
-      const result = await runOnce(state, now, {
-        fetchHistory: async () => fetchHistory({ cookies: await ytmCookies() }),
-        scrobble: (tracks) => lastfm.scrobble(tracks, { ...api, sessionKey: session.key }),
-      });
-      await set("state", { ...result.state, lastMessage: result.message });
-      await setBadge("", null); // counts are shown in the popup only; clear any earlier error mark
-      return { message: result.message };
+      const result = await runAll(state, now, adapters(), (tracks) =>
+        lastfm.scrobble(tracks, { ...api, sessionKey: session.key }));
+      await set("state", result.state);
+      for (const id of result.newlyExpired) notifyExpired(id);
+      const problem = result.results.some((r) => r.status === "auth" || r.status === "error");
+      await setBadge(problem ? "!" : "", "#c62828");
+      return { message: result.message, error: problem };
     } catch (e) {
       const message = e?.message || String(e);
-      if (e?.code === 9) await chrome.storage.local.remove("lastfmSession"); // invalid session key
+      if (e?.code === 9) await remove("lastfmSession"); // Last.fm session revoked
       await set("state", { ...state, lastAttemptAt: now, lastError: message, lastMessage: `Error: ${message}` });
       await setBadge("!", "#c62828");
       return { message: `Error: ${message}`, error: true };
@@ -99,6 +120,31 @@ async function setBadge(text, color) {
   await chrome.action.setBadgeText({ text });
   if (text) await chrome.action.setBadgeBackgroundColor({ color });
 }
+
+// ---------- notifications ----------
+
+const EXPIRED = {
+  ytm: { title: "YouTube Music: signed out", message: "Sign in at music.youtube.com again to keep scrobbling." },
+  yandex: { title: "Yandex Music: login expired", message: "Open YTM Scrobbler and reconnect Yandex Music." },
+};
+
+function notifyExpired(id) {
+  const n = EXPIRED[id];
+  if (!n) return;
+  chrome.notifications.create(`expired-${id}`, {
+    type: "basic",
+    iconUrl: "icons/icon-128.png",
+    title: n.title,
+    message: n.message,
+    priority: 1,
+  });
+}
+
+chrome.notifications.onClicked.addListener((notificationId) => {
+  if (notificationId === "expired-ytm") chrome.tabs.create({ url: ytm.YTM_ORIGIN });
+  if (notificationId === "expired-yandex") startYandexConnect().catch(() => {});
+  chrome.notifications.clear(notificationId);
+});
 
 // ---------- Last.fm auth ----------
 // Desktop-style flow: get a token, open last.fm's approval page in a normal tab
@@ -126,7 +172,7 @@ async function completeLastfmConnect() {
     const pending = await get("pendingAuth", null);
     if (!pending) return false;
     if (nowSec() - pending.createdAt > PENDING_TTL) {
-      await chrome.storage.local.remove("pendingAuth");
+      await remove("pendingAuth");
       return false;
     }
     const api = await apiCredentials();
@@ -136,13 +182,13 @@ async function completeLastfmConnect() {
       session = await lastfm.getSession(pending.token, api);
     } catch (e) {
       if (e.code === lastfm.TOKEN_NOT_AUTHORIZED) return false; // not approved yet
-      await chrome.storage.local.remove("pendingAuth");
+      await remove("pendingAuth");
       throw e;
     }
     await set("lastfmSession", session);
-    await chrome.storage.local.remove("pendingAuth");
+    await remove("pendingAuth");
     chrome.tabs.remove(pending.tabId).catch(() => {});
-    run({ force: true }); // first run takes the history snapshot
+    run({ force: true }); // first run takes the history snapshots
     return true;
   })();
   try {
@@ -152,14 +198,62 @@ async function completeLastfmConnect() {
   }
 }
 
-async function onAuthTabEvent(tabId) {
+// ---------- Yandex Music auth ----------
+// Implicit OAuth in a normal tab: after "Allow", Yandex redirects to
+// https://music.yandex.ru/#access_token=…; we read it from the tab URL (host permission
+// for music.yandex.ru), store it and close the tab. Tokens last about a year.
+
+const YANDEX_PENDING_TTL = 30 * 60;
+
+async function startYandexConnect() {
+  const tab = await chrome.tabs.create({ url: yandex.AUTHORIZE_URL });
+  await set("pendingYandex", { tabId: tab.id, createdAt: nowSec() });
+  return { pending: true, message: "Allow access in the Yandex tab" };
+}
+
+async function saveYandexToken(token, expiresIn) {
+  const account = await yandex.accountInfo({ token }); // validates the token
+  await set("yandexAuth", {
+    token,
+    login: account.login,
+    name: account.name,
+    savedAt: nowSec(),
+    expiresAt: expiresIn ? nowSec() + expiresIn : null,
+  });
+  await remove("pendingYandex");
+  return account;
+}
+
+async function onYandexTab(tabId, url) {
+  const pending = await get("pendingYandex", null);
+  if (pending?.tabId !== tabId) return;
+  const parsed = yandex.tokenFromRedirect(url);
+  if (!parsed) return;
+  chrome.tabs.remove(tabId).catch(() => {});
+  try {
+    await saveYandexToken(parsed.token, parsed.expiresIn);
+    run({ force: true }); // first Yandex run takes its history snapshot
+  } catch (e) {
+    await set("yandexConnectError", e?.message || String(e));
+  }
+}
+
+// ---------- tab events (Last.fm + Yandex auth) ----------
+
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  const url = info.url || tab?.url;
+  if (url && url.includes("access_token=")) onYandexTab(tabId, url);
+  if (info.status === "complete") {
+    const pending = await get("pendingAuth", null);
+    if (pending?.tabId === tabId) completeLastfmConnect().catch(() => {});
+  }
+});
+chrome.tabs.onRemoved.addListener(async (tabId) => {
   const pending = await get("pendingAuth", null);
   if (pending?.tabId === tabId) completeLastfmConnect().catch(() => {});
-}
-chrome.tabs.onUpdated.addListener((tabId, info) => {
-  if (info.status === "complete") onAuthTabEvent(tabId);
+  const py = await get("pendingYandex", null);
+  if (py?.tabId === tabId) setTimeout(() => remove("pendingYandex"), 3000); // allow a racing token save
 });
-chrome.tabs.onRemoved.addListener((tabId) => onAuthTabEvent(tabId));
 
 // ---------- status for popup ----------
 
@@ -167,22 +261,36 @@ async function status() {
   try {
     await completeLastfmConnect();
   } catch {}
-  const [state, session, api, cookies, pending] = await Promise.all([
-    get("state", {}), get("lastfmSession", null), apiCredentials(), ytmCookies(), get("pendingAuth", null),
+  const [state, session, api, cookies, pending, yAuth, yPending, yError] = await Promise.all([
+    getState(), get("lastfmSession", null), apiCredentials(), ytmCookies(), get("pendingAuth", null),
+    get("yandexAuth", null), get("pendingYandex", null), get("yandexConnectError", null),
   ]);
+  const svc = (id) => state.services?.[id] || {};
+  const summary = (s, size) => ({
+    status: s.status || null,
+    message: s.message || null,
+    trackingSince: s.trackingSince || null,
+    snapshotSize: size,
+  });
+  const yCounts = svc("yandex").snapshot?.counts;
   return {
-    ytmSignedIn: Object.keys(cookies).length > 0,
     lastfm: session ? { name: session.name } : null,
+    lastfmPending: !session && !!pending,
     api: api ? { apiKey: api.apiKey } : null,
+    ytm: { ...summary(svc("ytm"), svc("ytm").snapshot?.length || 0), signedIn: Object.keys(cookies).length > 0 },
+    yandex: {
+      ...summary(svc("yandex"), yCounts ? Object.values(yCounts).reduce((a, b) => a + b, 0) : 0),
+      connected: !!yAuth?.token,
+      name: yAuth?.name || null,
+      expiresAt: yAuth?.expiresAt || null,
+      pending: !yAuth?.token && !!yPending && nowSec() - yPending.createdAt < YANDEX_PENDING_TTL,
+      connectError: yError,
+    },
     lastRunAt: state.lastRunAt || null,
-    lastAttemptAt: state.lastAttemptAt || null,
     lastMessage: state.lastMessage || null,
     lastError: state.lastError || null,
-    lastfmPending: !session && !!pending,
-    hasSnapshot: state.snapshot != null,
-    snapshotSize: state.snapshot?.length || 0,
-    trackingSince: state.trackingSince || null,
-    recent: (state.recent || []).slice(-10).reverse(),
+    recent: (state.recent || []).slice(-10).reverse()
+      .map((r) => (typeof r === "string" ? { source: "ytm", text: r } : r)),
   };
 }
 
@@ -205,7 +313,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     runNow: () => run({ force: true }),
     connectLastfm: () => startLastfmConnect(),
     disconnectLastfm: async () => {
-      await chrome.storage.local.remove(["lastfmSession", "pendingAuth"]);
+      await remove(["lastfmSession", "pendingAuth"]);
       return { ok: true };
     },
     saveApi: async () => {
@@ -216,12 +324,36 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const previous = await get("lastfmApi", null);
       await set("lastfmApi", { apiKey, secret });
       // Last.fm sessions belong to the API key that created them
-      if (previous?.apiKey !== apiKey) await chrome.storage.local.remove("lastfmSession");
+      if (previous?.apiKey !== apiKey) await remove("lastfmSession");
+      return { ok: true };
+    },
+    connectYandex: async () => {
+      await remove("yandexConnectError");
+      return startYandexConnect();
+    },
+    saveYandexToken: async () => {
+      const raw = (msg.token || "").trim();
+      const parsed = yandex.tokenFromRedirect(raw) || (raw ? { token: raw, expiresIn: null } : null);
+      if (!parsed) throw new Error("Paste the token (or the whole music.yandex.ru/#access_token=… URL)");
+      await remove("yandexConnectError");
+      const account = await saveYandexToken(parsed.token, parsed.expiresIn);
+      run({ force: true });
+      return { ok: true, message: `Connected Yandex Music as ${account.name}` };
+    },
+    disconnectYandex: async () => {
+      await remove(["yandexAuth", "pendingYandex", "yandexConnectError"]);
+      // a deliberate disconnect shouldn't later be reported as an expired login
+      const state = await getState();
+      const y = state.services?.yandex;
+      if (y) await set("state", { ...state, services: { ...state.services, yandex: { ...y, everConnected: false, status: null, message: null } } });
       return { ok: true };
     },
     resetSnapshot: async () => {
-      const state = await get("state", {});
-      await set("state", { ...state, snapshot: null, lastMessage: "Snapshot cleared — next run starts fresh" });
+      const state = await getState();
+      const services = Object.fromEntries(
+        Object.entries(state.services || {}).map(([id, s]) => [id, { ...s, snapshot: null, trackingSince: null }]),
+      );
+      await set("state", { ...state, services, lastMessage: "Snapshots cleared — the next run starts fresh" });
       return { ok: true };
     },
   };

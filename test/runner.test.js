@@ -1,22 +1,46 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DAY, RETRY_AFTER_FAILURE, isDue, runOnce } from "../extension/lib/runner.js";
+import { DAY, RETRY_AFTER_FAILURE, isDue, migrateState, runAll, yandexAdapter, ytmAdapter } from "../extension/lib/runner.js";
+import { AuthError } from "../extension/lib/errors.js";
+import { LastfmError } from "../extension/lib/lastfm.js";
+import { dayStart } from "../extension/lib/core.js";
 
-const song = (videoId, title = videoId) => ({
+const NOW = dayStart("2026-11-09") + 15 * 3600;
+const TODAY = "2026-11-09";
+
+const ysong = (videoId, title = videoId) => ({
   videoId, title, artists: [{ name: "A" }], durationSeconds: 200, videoType: "MUSIC_VIDEO_TYPE_ATV", played: "Today",
 });
-const NOW = 1_000_000_000;
+const yaEntry = (id, date = TODAY, model = { id, title: `Y${id}`, artists: [{ name: "B" }], albums: [{ title: "Al" }], durationMs: 180_000 }) => ({
+  key: id, trackId: id, date, model,
+});
 
-function deps(history, scrobbleImpl) {
+function ytm({ history = [], connected = true, error } = {}) {
+  return ytmAdapter({
+    connected: async () => connected,
+    fetchHistory: async () => { if (error) throw error; return history; },
+  });
+}
+function ya({ entries = [], connected = true, error, models = new Map() } = {}) {
+  const calls = { fetchTracks: [] };
+  const a = yandexAdapter({
+    connected: async () => connected,
+    fetchHistory: async () => { if (error) throw error; return entries; },
+    fetchTracks: async (ids) => { calls.fetchTracks.push(ids); return models; },
+  });
+  a.calls = calls;
+  return a;
+}
+function lfm(impl) {
   const calls = [];
-  return {
-    calls,
-    fetchHistory: async () => history,
-    scrobble: async (tracks) => { calls.push(tracks); return scrobbleImpl ? scrobbleImpl(tracks) : { accepted: tracks.length, ignored: 0 }; },
-  };
+  const fn = async (tracks) => { calls.push(tracks); return impl ? impl(tracks) : { accepted: tracks.length, ignored: 0 }; };
+  fn.calls = calls;
+  return fn;
 }
 
-test("isDue: first time, daily, and faster retry after failure", () => {
+// ---------- scheduling ----------
+
+test("isDue: first time, daily, faster retry after a transient failure", () => {
   assert.equal(isDue({}, NOW), true);
   assert.equal(isDue({ lastAttemptAt: NOW - DAY + 60 }, NOW), false);
   assert.equal(isDue({ lastAttemptAt: NOW - DAY }, NOW), true);
@@ -24,57 +48,169 @@ test("isDue: first time, daily, and faster retry after failure", () => {
   assert.equal(isDue({ lastAttemptAt: NOW - 60, lastError: "x" }, NOW), false);
 });
 
-test("first run only snapshots", async () => {
-  const d = deps([song("a"), song("b")]);
-  const r = await runOnce({}, NOW, d);
-  assert.deepEqual(r.state.snapshot, ["a", "b"]);
-  assert.equal(r.state.trackingSince, NOW);
-  assert.equal(r.scrobbled, 0);
-  assert.equal(d.calls.length, 0);
-  assert.match(r.message, /First run/);
+// ---------- migration ----------
+
+test("old single-service state moves into services.ytm", () => {
+  const old = { snapshot: ["a"], lastCheck: 5, trackingSince: 4, recent: ["A — x"], lastRunAt: 5 };
+  assert.deepEqual(migrateState(old), {
+    recent: ["A — x"], lastRunAt: 5,
+    services: { ytm: { snapshot: ["a"], lastCheck: 5, trackingSince: 4, everConnected: true } },
+  });
+  const fresh = { services: { ytm: {} } };
+  assert.equal(migrateState(fresh), fresh);
+  assert.deepEqual(migrateState(undefined), {});
 });
 
-test("scrobbles new plays and advances snapshot", async () => {
-  const d = deps([song("x", "New"), song("a"), song("b")]);
-  const r = await runOnce({ snapshot: ["a", "b"], lastCheck: NOW - 3600, recent: ["A — old"] }, NOW, d);
-  assert.deepEqual(d.calls[0].map((t) => t.track), ["New"]);
-  assert.deepEqual(r.state.snapshot, ["x", "a", "b"]);
-  assert.deepEqual(r.state.recent, ["A — old", "A — New"]);
-  assert.equal(r.state.lastCheck, NOW);
-  assert.equal(r.message, "Scrobbled 1 track");
+test("migrated YouTube snapshot is used (no second first-run)", async () => {
+  const scrobble = lfm();
+  const r = await runAll({ snapshot: ["a"], lastCheck: NOW - 3600 }, NOW, [ytm({ history: [ysong("x"), ysong("a")] })], scrobble);
+  assert.deepEqual(scrobble.calls[0].map((t) => t.track), ["x"]);
+  assert.deepEqual(r.state.services.ytm.snapshot, ["x", "a"]);
 });
 
-test("nothing new -> no Last.fm call", async () => {
-  const d = deps([song("a")]);
-  const r = await runOnce({ snapshot: ["a"], lastCheck: NOW - 60 }, NOW, d);
-  assert.equal(d.calls.length, 0);
-  assert.equal(r.message, "Scrobbled 0 tracks");
+// ---------- per service ----------
+
+test("first run of each service only snapshots", async () => {
+  const scrobble = lfm();
+  const r = await runAll({}, NOW, [ytm({ history: [ysong("a")] }), ya({ entries: [yaEntry("1")] })], scrobble);
+  assert.equal(scrobble.calls.length, 0);
+  assert.deepEqual(r.state.services.ytm.snapshot, ["a"]);
+  assert.deepEqual(r.state.services.yandex.snapshot.counts, { [`${TODAY}|1`]: 1 });
+  assert.ok(r.results.every((x) => x.status === "ok" && /first run/.test(x.message)));
+  assert.equal(r.state.services.yandex.everConnected, true);
 });
 
-test("Last.fm failure propagates and leaves state untouched for retry", async () => {
-  const d = deps([song("x"), song("a")], () => { throw new Error("Last.fm down"); });
-  const state = { snapshot: ["a"], lastCheck: NOW - 60 };
-  await assert.rejects(runOnce(state, NOW, d), /Last.fm down/);
-  assert.deepEqual(state.snapshot, ["a"]);
+test("both services scrobble new plays independently", async () => {
+  const state = {
+    services: {
+      ytm: { snapshot: ["a"], lastCheck: NOW - 3600, everConnected: true },
+      yandex: { snapshot: { counts: { [`${TODAY}|1`]: 1 }, oldestDate: TODAY }, lastCheck: NOW - 3600, everConnected: true },
+    },
+  };
+  const scrobble = lfm();
+  const r = await runAll(state, NOW, [
+    ytm({ history: [ysong("x", "YT new"), ysong("a")] }),
+    ya({ entries: [yaEntry("2"), yaEntry("1")] }),
+  ], scrobble);
+  assert.deepEqual(scrobble.calls.map((c) => c.map((t) => t.track)), [["YT new"], ["Y2"]]);
+  assert.deepEqual(r.state.recent, [{ source: "ytm", text: "A — YT new" }, { source: "yandex", text: "B — Y2" }]);
+  assert.match(r.message, /YouTube Music: scrobbled 1 track\nYandex Music: scrobbled 1 track/);
+  assert.equal(r.state.lastRunAt, NOW);
 });
 
-test("empty history keeps the old snapshot", async () => {
-  const r = await runOnce({ snapshot: ["a"] }, NOW, deps([]));
-  assert.deepEqual(r.state.snapshot, ["a"]);
+test("Yandex plays without full model are fetched by id", async () => {
+  const state = { services: { yandex: { snapshot: { counts: {}, oldestDate: TODAY }, lastCheck: NOW - 60, everConnected: true } } };
+  const adapter = ya({
+    entries: [yaEntry("7", TODAY, null)],
+    models: new Map([["7", { id: "7", title: "Fetched", artists: [{ name: "C" }], durationMs: 100_000 }]]),
+  });
+  const scrobble = lfm();
+  await runAll(state, NOW, [adapter], scrobble);
+  assert.deepEqual(adapter.calls.fetchTracks, [["7"]]);
+  assert.equal(scrobble.calls[0][0].track, "Fetched");
 });
 
-test("long gap: everything scrobbled within Last.fm's 14-day window", async () => {
-  const history = Array.from({ length: 150 }, (_, i) => song(`n${i}`));
-  const d = deps([...history, song("a")]);
-  await runOnce({ snapshot: ["a"], lastCheck: NOW - 40 * DAY }, NOW, d);
-  const ts = d.calls[0].map((t) => t.timestamp);
+// ---------- availability & login expiry ----------
+
+test("a never-connected service is skipped silently; the other still runs", async () => {
+  const scrobble = lfm();
+  const r = await runAll({ services: { ytm: { snapshot: ["a"], lastCheck: NOW - 60, everConnected: true } } }, NOW, [
+    ytm({ history: [ysong("x"), ysong("a")] }),
+    ya({ connected: false }),
+  ], scrobble);
+  assert.equal(scrobble.calls.length, 1);
+  assert.deepEqual(r.results.map((x) => x.id), ["ytm"]);
+  assert.deepEqual(r.newlyExpired, []);
+});
+
+test("nothing connected at all -> helpful message, no errors", async () => {
+  const r = await runAll({}, NOW, [ytm({ connected: false }), ya({ connected: false })], lfm());
+  assert.deepEqual(r.results, []);
+  assert.match(r.message, /Sign in to YouTube Music or connect Yandex Music/);
+  assert.equal(r.state.lastError, null);
+});
+
+test("signed out of a service that worked before -> auth status, notified once", async () => {
+  const state = { services: { ytm: { snapshot: ["a"], everConnected: true, status: "ok" } } };
+  const r1 = await runAll(state, NOW, [ytm({ connected: false })], lfm());
+  assert.equal(r1.state.services.ytm.status, "auth");
+  assert.deepEqual(r1.newlyExpired, ["ytm"]);
+  assert.deepEqual(r1.state.services.ytm.snapshot, ["a"]); // snapshot kept for when they sign in again
+  const r2 = await runAll(r1.state, NOW + DAY, [ytm({ connected: false })], lfm());
+  assert.deepEqual(r2.newlyExpired, []); // not notified again
+});
+
+test("token rejected (AuthError) after working before -> notified", async () => {
+  const state = { services: { yandex: { snapshot: { counts: {}, oldestDate: TODAY }, everConnected: true, status: "ok" } } };
+  const r = await runAll(state, NOW, [ya({ error: new AuthError("Yandex Music login expired") })], lfm());
+  assert.equal(r.state.services.yandex.status, "auth");
+  assert.deepEqual(r.newlyExpired, ["yandex"]);
+  assert.equal(r.state.lastError, null); // login problems don't trigger the fast retry
+});
+
+test("login failing on a service that never worked is reported but not notified", async () => {
+  const r = await runAll({}, NOW, [ya({ error: new AuthError("bad token") })], lfm());
+  assert.equal(r.state.services.yandex.status, "auth");
+  assert.deepEqual(r.newlyExpired, []);
+});
+
+test("recovering after re-login resets the notification", async () => {
+  const state = { services: { ytm: { snapshot: ["a"], lastCheck: NOW - 60, everConnected: true, status: "auth" } } };
+  const r = await runAll(state, NOW, [ytm({ history: [ysong("a")] })], lfm());
+  assert.equal(r.state.services.ytm.status, "ok");
+  const r2 = await runAll(r.state, NOW + DAY, [ytm({ connected: false })], lfm());
+  assert.deepEqual(r2.newlyExpired, ["ytm"]);
+});
+
+// ---------- failures ----------
+
+test("transient failure in one service doesn't block the other and triggers a retry", async () => {
+  const state = { services: { ytm: { snapshot: ["a"], lastCheck: NOW - 60, everConnected: true } } };
+  const scrobble = lfm();
+  const r = await runAll(state, NOW, [
+    ytm({ history: [ysong("x"), ysong("a")] }),
+    ya({ error: new Error("network down") }),
+  ], scrobble);
+  assert.equal(scrobble.calls.length, 1);
+  assert.equal(r.state.services.yandex.status, "error");
+  assert.match(r.state.lastError, /Yandex Music: network down/);
+});
+
+test("Last.fm failure leaves that service's snapshot unchanged for retry", async () => {
+  const state = { services: { ytm: { snapshot: ["a"], lastCheck: NOW - 60, everConnected: true } } };
+  const r = await runAll(state, NOW, [ytm({ history: [ysong("x"), ysong("a")] })], lfm(() => { throw new Error("Last.fm down"); }));
+  assert.deepEqual(r.state.services.ytm.snapshot, ["a"]);
+  assert.equal(r.state.services.ytm.status, "error");
+});
+
+test("revoked Last.fm session aborts the run", async () => {
+  const state = { services: { ytm: { snapshot: ["a"], lastCheck: NOW - 60, everConnected: true } } };
+  await assert.rejects(
+    runAll(state, NOW, [ytm({ history: [ysong("x"), ysong("a")] })], lfm(() => { throw new LastfmError("Invalid session", 9); })),
+    (e) => e.code === 9,
+  );
+});
+
+// ---------- YouTube specifics kept from before ----------
+
+test("YouTube: long gap -> everything scrobbled within Last.fm's 14-day window", async () => {
+  const history = Array.from({ length: 150 }, (_, i) => ysong(`n${i}`));
+  const scrobble = lfm();
+  await runAll({ services: { ytm: { snapshot: ["a"], lastCheck: NOW - 40 * DAY, everConnected: true } } }, NOW,
+    [ytm({ history: [...history, ysong("a")] })], scrobble);
+  const ts = scrobble.calls[0].map((t) => t.timestamp);
   assert.equal(ts.length, 150);
   assert.ok(Math.min(...ts) >= NOW - 14 * DAY);
 });
 
 test("ignored and skipped counts in message", async () => {
-  const short = { ...song("s"), durationSeconds: 5 };
-  const d = deps([song("x"), song("y"), short, song("a")], (t) => ({ accepted: t.length - 1, ignored: 1 }));
-  const r = await runOnce({ snapshot: ["a"], lastCheck: NOW - 3600 }, NOW, d);
-  assert.equal(r.message, "Scrobbled 1 track (1 ignored by Last.fm), skipped 1 non-music/too-short");
+  const short = { ...ysong("s"), durationSeconds: 5 };
+  const r = await runAll({ services: { ytm: { snapshot: ["a"], lastCheck: NOW - 3600, everConnected: true } } }, NOW,
+    [ytm({ history: [ysong("x"), ysong("y"), short, ysong("a")] })], lfm((t) => ({ accepted: t.length - 1, ignored: 1 })));
+  assert.equal(r.results[0].message, "scrobbled 1 track (1 ignored by Last.fm), skipped 1 non-music/too-short");
+});
+
+test("empty history keeps the old snapshot", async () => {
+  const r = await runAll({ services: { ytm: { snapshot: ["a"], everConnected: true } } }, NOW, [ytm({ history: [] })], lfm());
+  assert.deepEqual(r.state.services.ytm.snapshot, ["a"]);
 });

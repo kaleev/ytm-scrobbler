@@ -7,6 +7,7 @@ export const AUTH_URL = "https://www.last.fm/api/auth/";
 export class LastfmError extends Error {
   constructor(message, code = null) {
     super(message);
+    this.name = "LastfmError";
     this.code = code;
   }
 }

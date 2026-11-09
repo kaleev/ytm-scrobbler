@@ -1,16 +1,24 @@
 # YTM Scrobbler
 
-A Chrome extension that scrobbles your **YouTube Music play history** to **Last.fm**,
-including plays from your phone, TV or any other device signed in to the same account.
+A Chrome extension that scrobbles your **YouTube Music** and **Yandex Music** play history
+to **Last.fm**, including plays from your phone, TV or any other device signed in to the
+same account. Use either service or both.
 
-It reads history through the browser's own music.youtube.com login (no Google OAuth,
-no server), compares it with a local snapshot and scrobbles only the new plays.
+Each service's history is compared with its own local snapshot, and only new plays are
+scrobbled (no server involved).
 
-- Runs automatically on browser start and **at most once a day**; **Run now** forces a run.
-- History has no play times, so plays are spread over the time since the previous run.
-  Last.fm rejects scrobbles older than 14 days, so after a long break older plays are
+- Runs automatically on browser start and **at most once a day** for every connected
+  service; **Run now** forces a run.
+- **YouTube Music** history has no play times ("Today", "Yesterday"…), so plays are spread
+  over the time since the previous run. **Yandex Music** history is grouped by date, so
+  plays land on the right day.
+- Last.fm rejects scrobbles older than 14 days, so after a long break older plays are
   shifted into the last 14 days: **every song still gets scrobbled**, with approximate times.
-- The very first run only takes a snapshot (so already-scrobbled history isn't duplicated).
+- The first run of each service only takes a snapshot (so already-scrobbled history isn't
+  duplicated).
+- If a service that was working loses its login (signed out of YouTube Music, Yandex token
+  expired), you get a **Chrome notification** once. Services you never connected are
+  skipped silently.
 
 > The earlier Cloud Run web app is kept in [`legacy/`](legacy/). It stopped working
 > because YouTube Music no longer accepts OAuth tokens from third-party apps.
@@ -36,15 +44,29 @@ Every user creates their own (free) API account and enters it in the popup:
    The extension checks them with Last.fm before saving. They are stored only in
    this browser (`chrome.storage.local`) and are never part of the extension files.
 
-### 3. Connect
+### 3. Connect your music service(s)
 
-1. Be signed in to https://music.youtube.com in this Chrome profile (with the account
-   whose history you want to scrobble). The popup shows "✓ Signed in".
-2. Click **Connect Last.fm**. Last.fm's approval page opens in a new tab (log in there
+**YouTube Music:** be signed in to https://music.youtube.com in this Chrome profile (with
+the account whose history you want to scrobble). The popup shows "✓ Signed in". Nothing
+else to do: the extension uses that browser login.
+
+**Yandex Music:** click **Connect Yandex Music**. Yandex's approval page opens in a tab;
+if you're signed in to Yandex in Chrome it's one click on **Allow** (otherwise log in
+first). The extension takes the token from the redirect to music.yandex.ru and closes the
+tab. The token is valid for about a year; when it expires you get a notification and
+reconnect the same way. If the tab doesn't close by itself, use **Paste a token instead**
+and paste the whole `music.yandex.ru/#access_token=…` URL from the address bar.
+
+> Yandex doesn't let third parties register Music apps, so (like every unofficial Yandex
+> Music tool) the extension uses the Yandex Music client ID for this login.
+
+### 4. Connect Last.fm
+
+1. Click **Connect Last.fm**. Last.fm's approval page opens in a new tab (log in there
    first if needed) → **Yes, allow access**. The extension picks this up, closes the tab,
-   stores your personal session key and immediately runs once to take the history snapshot.
+   stores your personal session key and immediately runs once to take the history snapshots.
    Plays already in your history at that moment are *not* scrobbled; everything after is.
-3. From then on new plays are scrobbled daily, or whenever you click **Run now**.
+2. From then on new plays are scrobbled daily, or whenever you click **Run now**.
 
 To change the API account later use the **Last.fm API key** link at the bottom of the
 popup (changing the key disconnects Last.fm; just connect again).
@@ -70,11 +92,12 @@ npm test               # Node's built-in test runner, no dependencies
 
 | File | Purpose |
 |---|---|
-| `extension/lib/core.js` | which history entries are new, metadata cleanup, timestamps |
+| `extension/lib/core.js` | which history entries are new (list alignment for YouTube, per-day counts for Yandex), metadata cleanup, timestamps |
 | `extension/lib/ytm.js` | YouTube Music history request (SAPISIDHASH auth) + parsing |
+| `extension/lib/yandex.js` | Yandex Music token handling, history + track requests, parsing |
 | `extension/lib/lastfm.js`, `md5.js` | Last.fm signing, web-auth session, batch scrobbling |
-| `extension/lib/runner.js` | one run: fetch → diff → scrobble → new snapshot |
-| `extension/background.js` | scheduling, cookies, Last.fm login, popup messages |
+| `extension/lib/runner.js` | one run over all services: fetch → diff → scrobble → new snapshot, login-expiry tracking |
+| `extension/background.js` | scheduling, cookies, Last.fm/Yandex login, notifications, popup messages |
 | `extension/popup.*` | UI |
 
 ### Troubleshooting
@@ -83,5 +106,6 @@ npm test               # Node's built-in test runner, no dependencies
 - Service worker logs: `chrome://extensions` → YTM Scrobbler → **Service worker** link.
 - "Not signed in to music.youtube.com": sign in there in the same Chrome profile.
 - "Your history is paused": enable YouTube history in your Google account settings.
+- Yandex "login expired": click **Reconnect** in the popup (or the notification).
 - If you use several Google accounts in one profile, the extension reads the first one
   (`authuser=0`), the default account.

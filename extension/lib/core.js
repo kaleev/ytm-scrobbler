@@ -126,3 +126,79 @@ export function assignTimestamps(tracks, now, lastCheck) {
   });
   return out;
 }
+
+// ---------- day-grouped history (Yandex Music) ----------
+// Entries carry the calendar day they were played on, so the snapshot is a multiset of
+// "date|key" counts: a play is new if its day now holds more of that track than before.
+
+const dayKey = (e) => `${e.date}|${e.key}`;
+
+/** Snapshot of day-grouped entries: {counts: {"date|key": n}, oldestDate}. */
+export function daySnapshot(entries) {
+  const counts = {};
+  let oldestDate = null;
+  for (const e of entries) {
+    counts[dayKey(e)] = (counts[dayKey(e)] || 0) + 1;
+    if (!oldestDate || e.date < oldestDate) oldestDate = e.date;
+  }
+  return { counts, oldestDate };
+}
+
+/**
+ * New plays (newest first) since snapshot `prev` (null = first run -> nothing).
+ * Days older than the snapshot's oldest day are ignored: they were outside the
+ * previous history window, not played since.
+ */
+export function findNewDayPlays(prev, entries) {
+  if (prev == null) return [];
+  const curr = daySnapshot(entries).counts;
+  const budget = {};
+  for (const [k, n] of Object.entries(curr)) budget[k] = Math.max(0, n - (prev.counts[k] || 0));
+  const out = [];
+  for (const e of entries) {
+    if (prev.oldestDate && e.date < prev.oldestDate) continue;
+    const k = dayKey(e);
+    if (budget[k] > 0) {
+      out.push(e);
+      budget[k] -= 1;
+    }
+  }
+  return out;
+}
+
+/** Local midnight of "YYYY-MM-DD" as unix seconds. */
+export function dayStart(date) {
+  const [y, m, d] = date.split("-").map(Number);
+  return Math.floor(new Date(y, m - 1, d).getTime() / 1000);
+}
+
+/**
+ * Timestamps for day-grouped plays (newest first, each with `date` + track fields).
+ * Each day's plays are placed within that day, after the previous check where possible;
+ * then everything is kept strictly decreasing and no older than MAX_AGE (older plays
+ * are shifted forward so all of them still get scrobbled).
+ */
+export function assignDayTimestamps(plays, now, lastCheck) {
+  if (!plays.length) return [];
+  const byDate = new Map();
+  for (const p of plays) {
+    if (!byDate.has(p.date)) byDate.set(p.date, []);
+    byDate.get(p.date).push(p);
+  }
+  const out = [];
+  for (const [date, group] of byDate) {
+    const start = dayStart(date);
+    const upper = Math.min(now, start + 24 * 3600 - 1);
+    let lower = lastCheck == null ? start : Math.max(start, lastCheck);
+    if (lower >= upper - group.length) lower = start; // late-synced plays for an already-checked day
+    out.push(...assignTimestamps(group, upper, lower));
+  }
+  // newest first overall; enforce floor and strict ordering from the oldest end
+  out.sort((a, b) => b.timestamp - a.timestamp);
+  let min = now - MAX_AGE;
+  for (let i = out.length - 1; i >= 0; i--) {
+    if (out[i].timestamp < min) out[i] = { ...out[i], timestamp: min };
+    min = out[i].timestamp + 1;
+  }
+  return out;
+}
