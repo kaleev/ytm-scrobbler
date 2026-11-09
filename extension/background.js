@@ -66,7 +66,8 @@ async function ensureOriginRule() {
 function adapters() {
   return [
     ytmAdapter({
-      connected: async () => Object.keys(await ytmCookies()).length > 0,
+      // usable = not turned off in the popup and signed in to music.youtube.com
+      connected: async () => !(await get("ytmDisabled", false)) && Object.keys(await ytmCookies()).length > 0,
       fetchHistory: async () => {
         await ensureOriginRule();
         return ytm.fetchHistory({ cookies: await ytmCookies() });
@@ -262,9 +263,9 @@ async function status() {
   try {
     await completeLastfmConnect();
   } catch {}
-  const [state, session, api, cookies, pending, yAuth, yPending, yError] = await Promise.all([
+  const [state, session, api, cookies, pending, yAuth, yPending, yError, ytmDisabled] = await Promise.all([
     getState(), get("lastfmSession", null), apiCredentials(), ytmCookies(), get("pendingAuth", null),
-    get("yandexAuth", null), get("pendingYandex", null), get("yandexConnectError", null),
+    get("yandexAuth", null), get("pendingYandex", null), get("yandexConnectError", null), get("ytmDisabled", false),
   ]);
   const svc = (id) => state.services?.[id] || {};
   const summary = (s, size) => ({
@@ -278,7 +279,11 @@ async function status() {
     lastfm: session ? { name: session.name } : null,
     lastfmPending: !session && !!pending,
     api: api ? { apiKey: api.apiKey } : null,
-    ytm: { ...summary(svc("ytm"), svc("ytm").snapshot?.length || 0), signedIn: Object.keys(cookies).length > 0 },
+    ytm: {
+      ...summary(svc("ytm"), svc("ytm").snapshot?.length || 0),
+      signedIn: Object.keys(cookies).length > 0,
+      disabled: ytmDisabled,
+    },
     yandex: {
       ...summary(svc("yandex"), yCounts ? Object.values(yCounts).reduce((a, b) => a + b, 0) : 0),
       connected: !!yAuth?.token,
@@ -293,6 +298,15 @@ async function status() {
     recent: (state.recent || []).slice(-10).reverse()
       .map((r) => (typeof r === "string" ? { source: "ytm", text: r } : r)),
   };
+}
+
+// A deliberate disconnect shouldn't later be reported as an expired login.
+// The snapshot is kept, so reconnecting continues from where it stopped.
+async function forgetLogin(id) {
+  const state = await getState();
+  const s = state.services?.[id];
+  if (!s) return;
+  await set("state", { ...state, services: { ...state.services, [id]: { ...s, everConnected: false, status: null, message: null } } });
 }
 
 // ---------- wiring ----------
@@ -354,11 +368,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     },
     disconnectYandex: async () => {
       await remove(["yandexAuth", "pendingYandex", "yandexConnectError"]);
-      // a deliberate disconnect shouldn't later be reported as an expired login
-      const state = await getState();
-      const y = state.services?.yandex;
-      if (y) await set("state", { ...state, services: { ...state.services, yandex: { ...y, everConnected: false, status: null, message: null } } });
+      await forgetLogin("yandex");
       return { ok: true };
+    },
+    // YouTube Music uses the browser's Google login, which we don't touch:
+    // "disconnect" only stops the extension from reading YouTube Music history.
+    disconnectYtm: async () => {
+      await set("ytmDisabled", true);
+      await forgetLogin("ytm");
+      return { ok: true };
+    },
+    connectYtm: async () => {
+      await remove("ytmDisabled");
+      if (!Object.keys(await ytmCookies()).length) {
+        await chrome.tabs.create({ url: ytm.YTM_ORIGIN });
+        return { message: "Sign in at music.youtube.com, then click Run now" };
+      }
+      return run({ force: true });
     },
     resetSnapshot: async () => {
       const state = await getState();

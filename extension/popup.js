@@ -43,9 +43,12 @@ async function refresh() {
 
   // YouTube Music
   const y = s.ytm;
-  if (y.signedIn) chip($("ytm-status"), y.status === "auth" ? "bad" : "ok", y.status === "auth" ? "⚠ Login problem" : "✓ Signed in");
+  if (y.disabled) chip($("ytm-status"), "", "Disconnected");
+  else if (y.signedIn) chip($("ytm-status"), y.status === "auth" ? "bad" : "ok", y.status === "auth" ? "⚠ Login problem" : "✓ Signed in");
   else chip($("ytm-status"), "bad", y.status === "auth" ? "⚠ Signed out" : "✗ Not signed in");
-  $("ytm-signin").classList.toggle("hidden", y.signedIn && y.status !== "auth");
+  $("ytm-connect").classList.toggle("hidden", !y.disabled);
+  $("ytm-disconnect").classList.toggle("hidden", y.disabled);
+  $("ytm-signin").classList.toggle("hidden", y.disabled || (y.signedIn && y.status !== "auth"));
   $("ytm-info").textContent = serviceInfo(y);
 
   // Yandex Music
@@ -115,6 +118,12 @@ async function action(button, type, busyText, extra = {}) {
 $("run-now").onclick = () => action($("run-now"), "runNow", "Running…");
 $("lfm-connect").onclick = () => action($("lfm-connect"), "connectLastfm", "Opening Last.fm…");
 $("lfm-disconnect").onclick = () => action($("lfm-disconnect"), "disconnectLastfm", "…");
+$("ytm-connect").onclick = () => action($("ytm-connect"), "connectYtm", "Connecting…");
+$("ytm-disconnect").onclick = () => {
+  if (confirm("Stop scrobbling YouTube Music? You stay signed in to YouTube in Chrome. Its history snapshot is kept, so connecting again later scrobbles what you played meanwhile.")) {
+    action($("ytm-disconnect"), "disconnectYtm", "…");
+  }
+};
 $("ya-connect").onclick = () => action($("ya-connect"), "connectYandex", "Opening Yandex…");
 $("ya-disconnect").onclick = () => {
   if (confirm("Disconnect Yandex Music? Its history snapshot is kept, so reconnecting later scrobbles what you played meanwhile.")) {
