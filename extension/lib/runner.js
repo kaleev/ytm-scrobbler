@@ -5,7 +5,8 @@
 // snapshot only advances after Last.fm accepted its scrobbles, so a failed run is
 // simply retried next time without losing or duplicating plays.
 import {
-  assignDayTimestamps, assignTimestamps, daySnapshot, findNewDayPlays, findNewPlays, toTrack as ytmToTrack,
+  assignDayTimestamps, assignWindowTimestamps, daySnapshot, findNewDayPlays, findNewPlays, labelWindow,
+  toTrack as ytmToTrack,
 } from "./core.js";
 import { toTrack as yandexToTrack } from "./yandex.js";
 
@@ -54,7 +55,13 @@ export function ytmAdapter({ connected, fetchHistory }) {
         };
       }
       const fresh = findNewPlays(svc.snapshot, history);
-      const tracks = assignTimestamps(fresh.map(ytmToTrack).filter(Boolean), now, svc.lastCheck ?? null);
+      const converted = fresh
+        .map((item) => {
+          const t = ytmToTrack(item);
+          return t && { ...t, window: labelWindow(item.played, now) }; // "Today", "Yesterday"…
+        })
+        .filter(Boolean);
+      const tracks = assignWindowTimestamps(converted, now, svc.lastCheck ?? null);
       return { tracks, skipped: fresh.length - tracks.length, next: { ...svc, snapshot: ids, lastCheck: now } };
     },
   };

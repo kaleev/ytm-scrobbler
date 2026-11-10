@@ -9,9 +9,11 @@ scrobbled (no server involved).
 
 - Runs automatically on browser start and **at most once a day** for every connected
   service; **Run now** forces a run.
-- **YouTube Music** history has no play times ("Today", "Yesterday"…), so plays are spread
-  over the time since the previous run. **Yandex Music** history is grouped by date, so
-  plays land on the right day.
+- Neither service reports *when* a song was played, so scrobble times are estimated but
+  land on the **right day**: Yandex Music history is grouped by date, and YouTube Music
+  history by section ("Today", "Yesterday", weekday names, "This week"…). Each day's plays
+  are spread evenly over that day (after the previous run where possible), in the order
+  you played them.
 - Last.fm rejects scrobbles older than 14 days, so after a long break older plays are
   shifted into the last 14 days: **every song still gets scrobbled**, with approximate times.
 - The first run of each service only takes a snapshot (so already-scrobbled history isn't

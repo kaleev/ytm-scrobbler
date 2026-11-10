@@ -191,7 +191,16 @@ test("revoked Last.fm session aborts the run", async () => {
   );
 });
 
-// ---------- YouTube specifics kept from before ----------
+// ---------- YouTube specifics ----------
+
+test("YouTube: plays get the day from their history section, not the run time", async () => {
+  const state = { services: { ytm: { snapshot: ["a"], lastCheck: NOW - 3 * DAY, everConnected: true } } };
+  const scrobble = lfm();
+  await runAll(state, NOW, [ytm({ history: [ysong("t"), { ...ysong("y"), played: "Yesterday" }, ysong("a")] })], scrobble);
+  const [today, yesterday] = scrobble.calls[0].map((t) => t.timestamp);
+  assert.ok(today >= dayStart(TODAY) && today < NOW - 60);
+  assert.ok(yesterday >= dayStart("2026-11-08") && yesterday < dayStart(TODAY));
+});
 
 test("YouTube: long gap -> everything scrobbled within Last.fm's 14-day window", async () => {
   const history = Array.from({ length: 150 }, (_, i) => ysong(`n${i}`));

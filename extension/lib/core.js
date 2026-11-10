@@ -9,7 +9,6 @@ export const ALIGN_WINDOW = 10;
 export const MAX_UNEXPLAINED_GAPS = 2;
 // Upper bound of plays we scrobble in one run when history can't be aligned.
 export const FALLBACK_LIMIT = 200;
-export const DEFAULT_DURATION = 210; // seconds, used when YTM doesn't report a duration
 export const MIN_DURATION = 30; // Last.fm ignores tracks shorter than 30 seconds
 // Last.fm rejects scrobbles older than 14 days; keep an hour of margin.
 export const MAX_AGE = 14 * 24 * 3600 - 3600;
@@ -91,42 +90,6 @@ export function toTrack(item) {
   return track;
 }
 
-/**
- * Give each track (newest first) a start timestamp (unix seconds).
- *
- * History has no play times, so tracks are stacked back-to-back ending "now".
- * If that reaches past the previous check, they are squeezed evenly into the
- * interval since the previous check. That interval never starts earlier than
- * MAX_AGE ago: plays older than Last.fm accepts are shifted forward so that
- * every song still gets scrobbled.
- */
-export function assignTimestamps(tracks, now, lastCheck) {
-  if (!tracks.length) return [];
-  const floor = now - MAX_AGE;
-  const lower = lastCheck == null ? floor : Math.max(lastCheck, floor);
-  let starts = [];
-  let t = now;
-  for (const tr of tracks) {
-    t -= tr.duration || DEFAULT_DURATION;
-    starts.push(t);
-  }
-  if (starts[starts.length - 1] < lower) {
-    const span = Math.max(now - lower, tracks.length);
-    const step = span / (tracks.length + 1);
-    starts = tracks.map((_, i) => Math.trunc(now - step * (i + 1)));
-  }
-  // strictly decreasing so Last.fm doesn't treat them as duplicates
-  const out = [];
-  let prev = null;
-  tracks.forEach((tr, i) => {
-    let ts = Math.trunc(starts[i]);
-    if (prev !== null && ts >= prev) ts = prev - 1;
-    prev = ts;
-    out.push({ ...tr, timestamp: ts });
-  });
-  return out;
-}
-
 // ---------- day-grouped history (Yandex Music) ----------
 // Entries carry the calendar day they were played on, so the snapshot is a multiset of
 // "date|key" counts: a play is new if its day now holds more of that track than before.
@@ -166,39 +129,94 @@ export function findNewDayPlays(prev, entries) {
   return out;
 }
 
+// ---------- timestamps ----------
+// Neither service reports when a song was played: Yandex gives the day, YouTube Music a
+// section label ("Today", "Yesterday", "This week"…). Each play therefore gets a time
+// window; plays are spread evenly inside it (after the previous check where possible),
+// keeping history order, never newer than now and never older than Last.fm accepts.
+
+const DAY_SEC = 24 * 3600;
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
 /** Local midnight of "YYYY-MM-DD" as unix seconds. */
 export function dayStart(date) {
   const [y, m, d] = date.split("-").map(Number);
   return Math.floor(new Date(y, m - 1, d).getTime() / 1000);
 }
 
+/** Local midnight `daysBack` days before the day containing `now` (DST-safe). */
+function localMidnight(now, daysBack = 0) {
+  const d = new Date(now * 1000);
+  return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() - daysBack).getTime() / 1000);
+}
+
+/** [start, end] of a calendar day "YYYY-MM-DD" (end capped at now). */
+export function dayWindow(date, now) {
+  const [y, m, d] = date.split("-").map(Number);
+  const start = dayStart(date);
+  const next = Math.floor(new Date(y, m - 1, d + 1).getTime() / 1000);
+  return [start, Math.min(now, next - 1)];
+}
+
+/** Time window for a YouTube Music history section label, or null if it can't be placed. */
+export function labelWindow(label, now) {
+  const l = (label || "").trim().toLowerCase();
+  const today = localMidnight(now);
+  if (l === "today") return [today, now];
+  if (l === "yesterday") return [localMidnight(now, 1), today - 1];
+  const wd = WEEKDAYS.indexOf(l);
+  if (wd >= 0) {
+    let back = (new Date(now * 1000).getDay() - wd + 7) % 7;
+    if (back < 2) back += 7; // "Monday" is never today or yesterday
+    return [localMidnight(now, back), localMidnight(now, back - 1) - 1];
+  }
+  if (l === "this week") return [localMidnight(now, 6), localMidnight(now, 1) - 1];
+  if (l === "last week") return [localMidnight(now, 13), localMidnight(now, 6) - 1];
+  return null;
+}
+
 /**
- * Timestamps for day-grouped plays (newest first, each with `date` + track fields).
- * Each day's plays are placed within that day, after the previous check where possible;
- * then everything is kept strictly decreasing and no older than MAX_AGE (older plays
- * are shifted forward so all of them still get scrobbled).
+ * Timestamps for plays (newest first). Each play may carry `window: [lo, hi]`
+ * (null/absent = unknown -> anywhere since the previous check). Returns copies with
+ * `timestamp`, without `window`.
  */
-export function assignDayTimestamps(plays, now, lastCheck) {
+export function assignWindowTimestamps(plays, now, lastCheck) {
   if (!plays.length) return [];
-  const byDate = new Map();
-  for (const p of plays) {
-    if (!byDate.has(p.date)) byDate.set(p.date, []);
-    byDate.get(p.date).push(p);
+  const floor = now - MAX_AGE;
+  const ts = new Array(plays.length);
+  let i = 0;
+  while (i < plays.length) {
+    // consecutive plays sharing a window are spread together
+    const w = plays[i].window || null;
+    let j = i;
+    while (j < plays.length && sameWindow(plays[j].window || null, w)) j++;
+    const n = j - i;
+    let [lo, hi] = w || [lastCheck ?? floor, now];
+    hi = Math.min(hi, now);
+    if (lastCheck != null && lastCheck > lo && lastCheck < hi) lo = lastCheck; // played after the last run
+    lo = Math.max(lo, floor);
+    if (hi - lo < n + 1) lo = hi - (n + 1);
+    const step = (hi - lo) / (n + 1);
+    for (let k = 0; k < n; k++) ts[i + k] = Math.round(hi - step * (k + 1));
+    i = j;
   }
-  const out = [];
-  for (const [date, group] of byDate) {
-    const start = dayStart(date);
-    const upper = Math.min(now, start + 24 * 3600 - 1);
-    let lower = lastCheck == null ? start : Math.max(start, lastCheck);
-    if (lower >= upper - group.length) lower = start; // late-synced plays for an already-checked day
-    out.push(...assignTimestamps(group, upper, lower));
+  // keep history order strictly (newest first), within [floor, now]
+  let min = floor;
+  for (let k = plays.length - 1; k >= 0; k--) {
+    ts[k] = Math.max(ts[k], min);
+    min = ts[k] + 1;
   }
-  // newest first overall; enforce floor and strict ordering from the oldest end
-  out.sort((a, b) => b.timestamp - a.timestamp);
-  let min = now - MAX_AGE;
-  for (let i = out.length - 1; i >= 0; i--) {
-    if (out[i].timestamp < min) out[i] = { ...out[i], timestamp: min };
-    min = out[i].timestamp + 1;
+  let max = now;
+  for (let k = 0; k < plays.length; k++) {
+    ts[k] = Math.min(ts[k], max);
+    max = ts[k] - 1;
   }
-  return out;
+  return plays.map(({ window, ...p }, k) => ({ ...p, timestamp: ts[k] }));
+}
+
+const sameWindow = (a, b) => (a === null || b === null ? a === b : a[0] === b[0] && a[1] === b[1]);
+
+/** Timestamps for day-grouped plays (newest first, each with `date`). */
+export function assignDayTimestamps(plays, now, lastCheck) {
+  return assignWindowTimestamps(plays.map((p) => ({ ...p, window: dayWindow(p.date, now) })), now, lastCheck);
 }

@@ -59,7 +59,15 @@ export async function fetchHistory({ cookies, fetchFn = fetch, now = new Date() 
       "X-Youtube-Client-Version": version,
     },
     body: JSON.stringify({
-      context: { client: { clientName: "WEB_REMIX", clientVersion: version, hl: "en" }, user: {} },
+      // English section labels in the local time zone, so "Today"/"Yesterday" match local days
+      context: {
+        client: {
+          clientName: "WEB_REMIX", clientVersion: version, hl: "en",
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          utcOffsetMinutes: -now.getTimezoneOffset(),
+        },
+        user: {},
+      },
       browseId: "FEmusic_history",
     }),
   });
