@@ -70,6 +70,26 @@
     <button id="run-now">Run now</button>
   </section>
 
+  <section class="card" id="backup-card">
+    <h2>Backup</h2>
+    <p class="hint">Downloads your whole Last.fm scrobble history, batch by batch. When it's complete, a JSON Lines file (one Last.fm track per line) is saved to Downloads/lastfm-backup automatically.</p>
+    <div id="backup-info" class="muted"></div>
+    <div id="backup-bar" class="bar hidden"><div id="backup-fill"></div></div>
+    <div class="row">
+      <button id="backup-start">Back up all scrobbles</button>
+      <button id="backup-pause" class="secondary hidden">Pause</button>
+      <button id="backup-resume" class="hidden">Resume</button>
+      <button id="backup-download" class="secondary hidden">Save file</button>
+    </div>
+    <div id="backup-file" class="muted hidden">
+      <span id="backup-file-path"></span>
+      <a href="#" id="backup-show">Show in folder</a>
+    </div>
+    <div id="backup-check-result" class="muted"></div>
+    <a href="#" id="backup-check" class="muted small-link hidden">Check backup</a>
+    <a href="#" id="backup-delete" class="muted small-link hidden">Delete stored backup</a>
+  </section>
+
   <section class="card hidden" id="recent-card">
     <h2>Recent scrobbles</h2>
     <ol id="recent"></ol>

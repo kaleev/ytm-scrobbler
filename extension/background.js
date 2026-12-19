@@ -3,6 +3,8 @@ import * as lastfm from "./lib/lastfm.js";
 import * as ytm from "./lib/ytm.js";
 import * as yandex from "./lib/yandex.js";
 import { isDue, migrateState, runAll, yandexAdapter, ytmAdapter } from "./lib/runner.js";
+import { newBackup, runBackup } from "./lib/backup.js";
+import * as backupDb from "./lib/backupdb.js";
 
 const ALARM = "scrobble-check";
 const ALARM_MINUTES = 60;
@@ -145,6 +147,9 @@ function notifyExpired(id) {
 chrome.notifications.onClicked.addListener((notificationId) => {
   if (notificationId === "expired-ytm") chrome.tabs.create({ url: ytm.YTM_ORIGIN });
   if (notificationId === "expired-yandex") startYandexConnect().catch(() => {});
+  if (notificationId === "backup-done") {
+    get("backup", null).then((b) => b?.file && chrome.downloads.show(b.file.downloadId)).catch(() => {});
+  }
   chrome.notifications.clear(notificationId);
 });
 
@@ -257,15 +262,175 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   if (py?.tabId === tabId) setTimeout(() => remove("pendingYandex"), 3000); // allow a racing token save
 });
 
+// ---------- backup of all scrobbles ----------
+// Runs in the background, batch by batch; each batch is stored in IndexedDB right away
+// together with its control record (lib/backup.js), and resuming continues from the last
+// stored control record. chrome.storage ("backup") only holds the status shown in the
+// popup. A one-minute alarm resumes the backup if Chrome stopped the service worker.
+
+const BACKUP_ALARM = "backup-tick";
+let backupRun = null;
+
+async function continueBackup() {
+  if (backupRun) return backupRun;
+  const state = await get("backup", null);
+  const api = await apiCredentials();
+  if (state?.status !== "running" || !api) return null;
+  await chrome.alarms.create(BACKUP_ALARM, { periodInMinutes: 1 });
+  backupRun = runBackup(state, {
+    fetchPage: (page, o) => lastfm.recentTracksPage(page, o, { apiKey: api.apiKey }),
+    saveBatch: backupDb.saveBatch,
+    lastBatch: backupDb.lastBatch,
+    saveState: (st) => set("backup", st),
+    shouldStop: () => get("backupPause", false),
+  });
+  try {
+    const result = await backupRun;
+    if (result.status !== "running") await chrome.alarms.clear(BACKUP_ALARM);
+    if (result.status === "done") {
+      let message;
+      try {
+        const file = await saveBackupFile();
+        message = `${result.saved.toLocaleString()} scrobbles saved to ${file.path}` +
+          (file.check.ok ? " (checked ✓)" : `. Check found ${file.check.problems.length} problem(s), see the popup.`);
+      } catch (e) {
+        message = `${result.saved.toLocaleString()} scrobbles backed up, but saving the file failed: ${e?.message || e}. Use Download in the popup.`;
+      }
+      chrome.notifications.create("backup-done", {
+        type: "basic",
+        iconUrl: "icons/icon-128.png",
+        title: "Last.fm backup finished",
+        message,
+        priority: 0,
+      });
+    }
+    return result;
+  } finally {
+    backupRun = null;
+  }
+}
+
+// ----- saving the backup as a file -----
+
+async function ensureOffscreen() {
+  try {
+    await chrome.offscreen.createDocument({
+      url: "offscreen.html",
+      reasons: ["BLOBS"],
+      justification: "Build the Last.fm backup file for download",
+    });
+  } catch (e) {
+    if (!/single offscreen|already/i.test(e?.message || "")) throw e; // already open is fine
+  }
+}
+
+function waitForDownload(id) {
+  return new Promise((resolve) => {
+    const done = (state) => {
+      chrome.downloads.onChanged.removeListener(onChanged);
+      resolve(state);
+    };
+    function onChanged(delta) {
+      if (delta.id === id && delta.state && delta.state.current !== "in_progress") done(delta.state.current);
+    }
+    chrome.downloads.onChanged.addListener(onChanged);
+    chrome.downloads.search({ id }).then(([item]) => {
+      if (item && item.state !== "in_progress") done(item.state);
+    });
+  });
+}
+
+const safeName = (s) => String(s || "backup").replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(0, 60);
+
+/**
+ * Write the stored backup to Downloads/lastfm-backup/lastfm-<user>-<date>.jsonl (checked
+ * first) and remember where it went. Returns {path, downloadId, check}.
+ */
+async function saveBackupFile() {
+  const state = await get("backup", null);
+  if (!state?.saved) throw new Error("Nothing backed up yet");
+  await ensureOffscreen();
+  try {
+    const built = await chrome.runtime.sendMessage({ target: "offscreen", type: "buildBackupFile" });
+    if (!built || built.error) throw new Error(built?.message || "couldn't build the backup file");
+    const day = new Date().toISOString().slice(0, 10);
+    const partial = state.status === "done" && built.check.complete ? "" : "-partial";
+    const downloadId = await chrome.downloads.download({
+      url: built.url,
+      filename: `lastfm-backup/lastfm-${safeName(state.user)}-${day}${partial}.jsonl`,
+      saveAs: false,
+      conflictAction: "uniquify",
+    });
+    const outcome = await waitForDownload(downloadId);
+    if (outcome !== "complete") throw new Error(`download ${outcome}`);
+    const [item] = await chrome.downloads.search({ id: downloadId });
+    const check = { ok: built.check.ok, complete: built.check.complete, problems: built.check.problems, warnings: built.check.warnings, rows: built.check.rows };
+    const file = { path: item?.filename || "Downloads/lastfm-backup", downloadId, savedAt: nowSec(), check };
+    await set("backup", { ...(await get("backup", state)), file });
+    return file;
+  } finally {
+    await chrome.runtime.sendMessage({ target: "offscreen", type: "releaseBackupFile" }).catch(() => {});
+    await chrome.offscreen.closeDocument().catch(() => {});
+  }
+}
+
+const backupHandlers = {
+  backupSaveFile: async () => {
+    const file = await saveBackupFile();
+    return { ok: true, message: `Saved to ${file.path}` };
+  },
+  backupShowFile: async () => {
+    const file = (await get("backup", null))?.file;
+    if (!file) throw new Error("No backup file saved yet");
+    const [item] = await chrome.downloads.search({ id: file.downloadId });
+    if (!item || !item.exists) throw new Error("The file was moved or deleted; use Save file again");
+    chrome.downloads.show(file.downloadId);
+    return { ok: true };
+  },
+  backupStart: async (msg) => {
+    if (!(await apiCredentials())) throw new Error("Set your Last.fm API key first");
+    const user = (msg.user || "").trim();
+    if (!user) throw new Error("Which Last.fm user should be backed up?");
+    if (backupRun) throw new Error("A backup is already running");
+    await backupDb.clearBatches();
+    await remove("backupPause");
+    await set("backup", newBackup(user, nowSec()));
+    continueBackup();
+    return { ok: true };
+  },
+  backupPause: async () => {
+    await set("backupPause", true);
+    return { ok: true };
+  },
+  backupResume: async () => {
+    const state = await get("backup", null);
+    if (!state || state.status === "done") throw new Error("Nothing to resume");
+    await remove("backupPause");
+    await set("backup", { ...state, status: "running", error: null });
+    continueBackup();
+    return { ok: true };
+  },
+  backupDelete: async () => {
+    if (backupRun) throw new Error("Pause the backup first");
+    await backupDb.clearBatches();
+    await remove(["backup", "backupPause"]);
+    await chrome.alarms.clear(BACKUP_ALARM);
+    return { ok: true };
+  },
+};
+
+continueBackup(); // service worker (re)started while a backup was running
+
 // ---------- status for popup ----------
 
 async function status() {
   try {
     await completeLastfmConnect();
   } catch {}
-  const [state, session, api, cookies, pending, yAuth, yPending, yError, ytmDisabled] = await Promise.all([
+  const [state, session, api, cookies, pending, yAuth, yPending, yError, ytmDisabled, backup, backupPause] = await Promise.all([
     getState(), get("lastfmSession", null), apiCredentials(), ytmCookies(), get("pendingAuth", null),
     get("yandexAuth", null), get("pendingYandex", null), get("yandexConnectError", null), get("ytmDisabled", false),
+    get("backup", null), get("backupPause", false),
   ]);
   const svc = (id) => state.services?.[id] || {};
   const summary = (s, size) => ({
@@ -292,6 +457,7 @@ async function status() {
       pending: !yAuth?.token && !!yPending && nowSec() - yPending.createdAt < YANDEX_PENDING_TTL,
       connectError: yError,
     },
+    backup: { ...(backup || {}), pausing: !!backupPause && backup?.status === "running" },
     lastRunAt: state.lastRunAt || null,
     lastMessage: state.lastMessage || null,
     lastError: state.lastError || null,
@@ -331,10 +497,12 @@ chrome.runtime.onStartup.addListener(async () => {
 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === ALARM) run({ force: false });
+  if (alarm.name === BACKUP_ALARM) continueBackup();
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const handlers = {
+    ...Object.fromEntries(Object.entries(backupHandlers).map(([k, f]) => [k, () => f(msg)])),
     status: () => status(),
     runNow: () => run({ force: true }),
     connectLastfm: () => startLastfmConnect(),

@@ -1,3 +1,6 @@
+import { allBatches } from "./lib/backupdb.js";
+import { verifyBackup, PAGE_SIZE } from "./lib/backup.js";
+
 const $ = (id) => document.getElementById(id);
 const send = (type, extra = {}) => chrome.runtime.sendMessage({ type, ...extra });
 
@@ -93,8 +96,48 @@ async function refresh() {
     return li;
   }));
 
+  // Backup
+  const b = s.backup || {};
+  const running = b.status === "running";
+  const pct = b.total ? Math.min(100, Math.round((b.saved / b.total) * 100)) : 0;
+  const batches = b.total ? Math.max(1, Math.ceil(b.total / PAGE_SIZE)) : null;
+  let info = "";
+  if (running) {
+    info = b.pausing ? "Pausing after the current batch…"
+      : `Backing up ${b.user}… ${b.saved.toLocaleString()}${b.total ? ` of ~${b.total.toLocaleString()}` : ""} scrobbles` +
+        (batches ? ` (batch ${Math.min(b.batch, batches)} of ~${batches}, ${pct}%)` : "");
+  } else if (b.status === "paused") {
+    info = `Paused: ${b.saved.toLocaleString()} of ~${(b.total || 0).toLocaleString()} scrobbles of ${b.user} saved (${pct}%).`;
+  } else if (b.status === "error") {
+    info = `Stopped by an error after ${b.saved.toLocaleString()} scrobbles: ${b.error}\nResume continues with batch ${b.batch}, without duplicates.`;
+  } else if (b.status === "done") {
+    info = `Complete: ${b.saved.toLocaleString()} scrobbles of ${b.user}, ${date(b.finishedAt)}.` +
+      (b.file ? "" : "\nSaving the file to Downloads/lastfm-backup…");
+  }
+  $("backup-info").textContent = info;
+  $("backup-bar").classList.toggle("hidden", !b.status || b.status === "done");
+  $("backup-fill").style.width = `${pct}%`;
+  $("backup-start").classList.toggle("hidden", running || b.status === "paused" || b.status === "error");
+  $("backup-start").textContent = b.status === "done" ? "Back up again" : "Back up all scrobbles";
+  $("backup-start").disabled = !s.api;
+  $("backup-start").title = s.api ? "" : "Enter your Last.fm API key first";
+  $("backup-pause").classList.toggle("hidden", !running || b.pausing);
+  $("backup-resume").classList.toggle("hidden", !(b.status === "paused" || b.status === "error"));
+  // when done, the file is saved automatically; the button saves it (again) on demand
+  $("backup-download").classList.toggle("hidden", !b.saved || running);
+  $("backup-download").textContent = b.status === "done" ? (b.file ? "Save file again" : "Save file") : "Save what's saved so far";
+  const f = b.file;
+  $("backup-file").classList.toggle("hidden", !f);
+  if (f) {
+    $("backup-file-path").textContent = `Saved ${date(f.savedAt)}: ${f.path}` +
+      (f.check?.ok ? " ✓ checked" : f.check ? ` — check found ${f.check.problems.length} problem(s)` : "");
+  }
+  $("backup-delete").classList.toggle("hidden", !b.status || running);
+  $("backup-check").classList.toggle("hidden", !b.status);
+
   clearTimeout(pollTimer);
   if (s.lastfmPending || ya.pending) pollTimer = setTimeout(refresh, 2000);
+  else if (running) pollTimer = setTimeout(refresh, 1000);
 }
 
 async function action(button, type, busyText, extra = {}) {
@@ -178,6 +221,55 @@ $("reset").onclick = async (e) => {
   if (!confirm("Forget all history snapshots? The next run will only take new snapshots and scrobble nothing.")) return;
   await send("resetSnapshot");
   refresh();
+};
+
+// ---------- backup ----------
+
+$("backup-start").onclick = async () => {
+  const s = await send("status");
+  let user = s.lastfm?.name;
+  if (!user) {
+    user = prompt("Back up the scrobbles of which Last.fm user?", "");
+    if (!user) return;
+  }
+  const again = s.backup?.status === "done" ? "\n\nThe previous backup stored in the extension is replaced (download it first if you need it)." : "";
+  if (!confirm(`Back up all scrobbles of ${user}?\n\nThey are read from Last.fm in batches of ${PAGE_SIZE} and stored in the extension as they arrive; about 1 second per batch (100,000 scrobbles take ~10 minutes). You can close this popup, pause, and resume later.${again}`)) return;
+  await action($("backup-start"), "backupStart", "Starting…", { user });
+};
+$("backup-pause").onclick = () => action($("backup-pause"), "backupPause", "Pausing…");
+$("backup-resume").onclick = () => action($("backup-resume"), "backupResume", "Resuming…");
+$("backup-check").onclick = async (e) => {
+  e.preventDefault();
+  const out = $("backup-check-result");
+  out.className = "muted";
+  out.textContent = "Checking every batch against its control record…";
+  try {
+    const r = await verifyBackup(await allBatches());
+    const lines = [r.ok
+      ? `✓ ${r.batches} batch(es), ${r.rows.toLocaleString()} scrobbles: every batch matches its control record and continues where the previous one ended.`
+      : `✗ ${r.problems.length} problem(s) in ${r.batches} batch(es):`];
+    lines.push(...r.problems.slice(0, 10).map((p) => `• ${p}`));
+    if (r.problems.length > 10) lines.push(`… and ${r.problems.length - 10} more`);
+    lines.push(...r.warnings.map((w) => `⚠ ${w}`));
+    lines.push(r.complete ? "Complete: the last batch reached the beginning of your history." : "Not complete yet: Resume continues after the last stored batch.");
+    out.className = r.ok ? "muted ok-text" : "error-text";
+    out.textContent = lines.join("\n");
+  } catch (err) {
+    out.className = "error-text";
+    out.textContent = `Check failed: ${err.message}`;
+  }
+};
+$("backup-delete").onclick = async (e) => {
+  e.preventDefault();
+  if (!confirm("Delete the backup stored in the extension? Files you already downloaded are not affected.")) return;
+  await send("backupDelete");
+  refresh();
+};
+$("backup-download").onclick = () => action($("backup-download"), "backupSaveFile", "Saving…");
+$("backup-show").onclick = async (e) => {
+  e.preventDefault();
+  const r = await send("backupShowFile");
+  if (r?.error) showMessage(r.message, true);
 };
 
 refresh();

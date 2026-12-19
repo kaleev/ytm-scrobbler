@@ -76,6 +76,32 @@ and paste the whole `music.yandex.ru/#access_token=…` URL from the address bar
 To change the API account later use the **Last.fm API key** link at the bottom of the
 popup (changing the key disconnects Last.fm; just connect again).
 
+## Backup of your Last.fm history
+
+The **Backup** card in the popup downloads your whole scrobble history (enabled once the API
+key is saved; uses the connected Last.fm account, or asks for a username):
+
+- Read with `user.getRecentTracks` in batches of 200 (about 1 s each, so ~10 minutes for
+  100,000 scrobbles), up to the moment the backup started.
+- Each batch is stored in the extension (IndexedDB) as soon as it arrives, in one write
+  together with its **control record**: batch number, where it started reading and where the
+  next batch starts, row count, newest/oldest timestamp, running total, a SHA-256 checksum
+  of the rows and whether it was the last batch. Resuming continues from the last stored
+  control record; **Check backup** verifies every batch against its record and the chain
+  between them (no missing, overlapping or damaged batches, no duplicates). Progress is
+  shown in the popup. Pause / Resume at any time; closing the popup or Chrome stopping the
+  background worker doesn't lose anything, it continues from the next batch. Each batch is
+  "the 200 scrobbles just older than the oldest one saved", so scrobbles added, edited or
+  deleted meanwhile (e.g. by the daily scrobble run) cause no duplicates or gaps. Last.fm
+  errors are retried; a permanent one stops the backup with a **Resume** button.
+- When the backup is complete it is checked and **saved automatically** to
+  `Downloads/lastfm-backup/lastfm-<user>-<date>.jsonl` (Chrome's download folder; a
+  notification tells you, clicking it shows the file). JSON Lines: one scrobble per line,
+  in Last.fm's own track format (`artist`, `name`, `album`, `date.uts`, `mbid`, `url`; image
+  links left out), newest first. **Save file** writes it again, or saves a `-partial` file
+  of what's stored so far while paused. The copy inside the extension (IndexedDB) is only
+  for resuming and checking: it is deleted with the extension, the file is your backup.
+
 ## Sharing with someone else
 
 ```bash

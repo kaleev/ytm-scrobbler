@@ -97,3 +97,26 @@ export async function scrobble(tracks, opts) {
   }
   return { accepted, ignored };
 }
+
+/** Unsigned read-only API call (GET). */
+export async function get(method, params, { apiKey, fetchFn = fetch }) {
+  const url = `${API_URL}?${new URLSearchParams({ method, api_key: apiKey, ...params, format: "json" })}`;
+  const resp = await fetchFn(url);
+  let body;
+  try {
+    body = await resp.json();
+  } catch {
+    throw new LastfmError(`${method}: HTTP ${resp.status}, non-JSON response`);
+  }
+  if (body && body.error) {
+    throw new LastfmError(`${method}: error ${body.error}: ${body.message}`, Number(body.error));
+  }
+  return body;
+}
+
+/** One page of a user's scrobbles, newest first (user.getRecentTracks). */
+export function recentTracksPage(page, { user, to, limit = 200 }, opts) {
+  const params = { user, page: String(page), limit: String(limit) };
+  if (to) params.to = String(to);
+  return get("user.getRecentTracks", params, opts);
+}

@@ -28,3 +28,9 @@ footer a { text-decoration: none; }
 #message { white-space: pre-line; }
 .tag { display: inline-block; font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 4px; color: #fff; background: #d51007; vertical-align: 1px; }
 .tag.yandex { background: #f2b600; color: #111; }
+.bar { height: 6px; background: #eee; border-radius: 3px; overflow: hidden; margin: 6px 0 2px; }
+#backup-fill { height: 100%; width: 0; background: #d51007; transition: width .3s; }
+#backup-card .row button { margin-top: 6px; }
+#backup-check-result { white-space: pre-line; }
+.ok-text { color: #1f8a4c; }
+#backup-card .small-link { margin-right: 10px; }
