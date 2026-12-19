@@ -22,6 +22,9 @@ scrobbled (no server involved).
   expired), you get a **Chrome notification** once. Services you never connected are
   skipped silently.
 
+> A separate extension for bulk-editing past scrobbles and finding duplicate artists lives in
+> [`lastfm-editor/`](lastfm-editor/).
+
 > The earlier Cloud Run web app is kept in [`legacy/`](legacy/). It stopped working
 > because YouTube Music no longer accepts OAuth tokens from third-party apps.
 

@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
-    "package": "cd extension && zip -r ../ytm-scrobbler.zip . -x '*.DS_Store'"
+    "package": "cd extension && zip -r ../ytm-scrobbler.zip . -x '*.DS_Store'",
+    "package:editor": "cd lastfm-editor && zip -r ../lastfm-editor.zip . -x '*.DS_Store'"
   }
 }

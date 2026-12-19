@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Last.fm Scrobble Editor</title>
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon-48.png" alt="" width="32" height="32">
+    <h1>Last.fm Scrobble Editor</h1>
+    <div id="login" class="chip">Checking last.fm login…</div>
+    <button id="login-check" class="secondary small hidden">Check again</button>
+  </header>
+
+  <section class="card">
+    <h2>Duplicate artists</h2>
+    <p class="hint">
+      Scans your whole library for artist names that are probably the same artist: the same name
+      written differently, Russian vs. transliterated, small spelling differences, and
+      collaborations (“A feat. B”) where a part is also an artist of its own.
+    </p>
+    <div class="row">
+      <button id="scan">Scan my library</button>
+      <span id="scan-progress" class="muted"></span>
+    </div>
+    <div id="dupes" class="hidden"></div>
+    <div id="batch" class="hidden">
+      <label class="check"><input type="checkbox" id="dupe-rule" checked>
+        Also create Last.fm automatic edit rules for the old spellings
+      </label>
+      <div class="row">
+        <button id="fix-selected" disabled>Fix selected</button>
+        <a href="#" id="dupes-all" class="muted">Tick / untick all in open sections</a>
+      </div>
+      <p class="hint small-hint">
+        Each ticked group: the other spellings are read and all their scrobbles renamed to the
+        <b>bold</b> one (click another name to choose it instead). Progress and Save log are below.
+      </p>
+    </div>
+  </section>
+
+  <section class="card" id="find-card">
+    <h2>1. Find scrobbles</h2>
+    <p class="hint">
+      Artist names exactly as they appear in your scrobbles, one per line: the spellings you want
+      to change. The spelling you keep doesn't need to be here, unless some of its scrobbles also
+      need fixing (for example an album artist).
+    </p>
+    <textarea id="artists" rows="3" spellcheck="false" placeholder="Old Band Name&#10;Old band name (feat. …)&#10;New Band Name"></textarea>
+    <div class="row">
+      <button id="find">Find scrobbles</button>
+      <button id="stop" class="secondary hidden">Stop</button>
+      <span id="find-progress" class="muted"></span>
+    </div>
+    <ul id="check" class="check-list hidden"></ul>
+  </section>
+
+  <section class="card hidden" id="results-card">
+    <h2>2. Choose what to change</h2>
+    <p id="summary" class="hint"></p>
+    <div class="fields">
+      <label>New artist <input id="new-artist" spellcheck="false" placeholder="keep as is"></label>
+      <label>New album <input id="new-album" spellcheck="false" placeholder="keep as is"></label>
+      <label>New album artist <input id="new-album-artist" spellcheck="false" placeholder="keep as is (follows the artist if it was the same)"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="create-rule" checked>
+      Also create Last.fm automatic edit rules, so future scrobbles with the same old values are fixed automatically
+    </label>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th><input type="checkbox" id="select-all" checked title="Select all"></th>
+            <th>Artist</th><th>Album</th><th>Album artist</th><th>Track</th><th class="num">Scrobbles</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="row">
+      <button id="apply" disabled>Apply</button>
+      <span id="plan" class="muted"></span>
+    </div>
+  </section>
+
+  <section class="card hidden" id="log-card">
+    <h2>Progress</h2>
+    <div id="apply-progress" class="muted"></div>
+    <button id="stop-apply" class="secondary small hidden">Stop after the current edit</button>
+    <button id="debug" class="secondary small hidden" title="Saves every edit of the last run and, for failures, what was sent and what Last.fm answered (CSRF tokens hidden)">Save log</button>
+    <ol id="log"></ol>
+  </section>
+
+  <footer class="muted">
+    Uses your last.fm website login (a background last.fm tab is opened while this page is in use).
+    Editing scrobbles needs Last.fm Pro, same as editing them on the website.
+  </footer>
+  <script type="module" src="editor.js"></script>
+</body>
+</html>
