@@ -12,7 +12,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const batches = await allBatches();
       const check = await verifyBackup(batches);
       if (lastUrl) URL.revokeObjectURL(lastUrl);
-      lastUrl = URL.createObjectURL(new Blob([toJsonl(batches)], { type: "application/x-ndjson" }));
+      // a specific type (application/x-ndjson) makes Chrome swap .jsonl for .ndjson
+      lastUrl = URL.createObjectURL(new Blob([toJsonl(batches)], { type: "application/octet-stream" }));
       return { url: lastUrl, check };
     }
     if (msg.type === "releaseBackupFile") {
