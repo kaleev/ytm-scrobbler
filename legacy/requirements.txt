@@ -4,5 +4,5 @@ starlette==0.41.3
 httpx==0.28.1
 google-cloud-firestore==2.19.0
 ytmusicapi==1.12.3
-requests==2.32.3
+requests==2.33.0
 itsdangerous==2.2.0
