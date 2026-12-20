@@ -41,13 +41,15 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // ---------- service adapters ----------
 // check(svc, now) -> {tracks (newest first, with timestamps), next (new service state), note?}
+// account() -> identity of the signed-in account; a snapshot belongs to one account.
 
-export function ytmAdapter({ connected, fetchHistory }) {
+export function ytmAdapter({ connected, account, fetchHistory }) {
   return {
     id: "ytm",
     label: "YouTube Music",
     signedOut: "signed out — sign in at music.youtube.com",
     connected,
+    account,
     async check(svc, now) {
       const history = await fetchHistory();
       const ids = history.map((h) => h.videoId).filter(Boolean);
@@ -72,12 +74,13 @@ export function ytmAdapter({ connected, fetchHistory }) {
   };
 }
 
-export function yandexAdapter({ connected, fetchHistory, fetchTracks }) {
+export function yandexAdapter({ connected, account, fetchHistory, fetchTracks }) {
   return {
     id: "yandex",
     label: "Yandex Music",
     signedOut: "not connected — reconnect Yandex Music",
     connected,
+    account,
     async check(svc, now) {
       const entries = await fetchHistory();
       if (!entries.length) return { tracks: [], next: svc, note: "history is empty" };
@@ -113,16 +116,27 @@ export function yandexAdapter({ connected, fetchHistory, fetchTracks }) {
  *                  after each acknowledged batch
  * @param save      state -> Promise; persists progress mid-run (outbox checkpoints)
  * @param scrobbledAt  tracks -> Promise<Set of timestamps Last.fm already has among them>
+ * @param lastfmUser   Last.fm account the scrobbles go to
  * @returns {state, results: [{id, label, status, message}], newlyExpired: [id], message}
  *
  * Per service: not connected and never worked -> skipped silently; not connected or
  * login rejected after it worked before -> status "auth" (newlyExpired the first time);
  * other failures -> status "error" (retried sooner). A rejected Last.fm session
  * (error 9) aborts the whole run; progress saved so far stays saved.
+ *
+ * Accounts: a service's snapshot is tied to the music account it was taken from; when
+ * another account is signed in, that service starts over with a fresh snapshot instead
+ * of treating the other account's history as new plays. Outboxes are tied to the
+ * Last.fm user; when another Last.fm user is connected, plays still waiting for the
+ * previous one are dropped rather than scrobbled to the wrong account.
  */
-export async function runAll(state, now, adapters, scrobble, { save = async () => {}, scrobbledAt = null } = {}) {
+export async function runAll(state, now, adapters, scrobble,
+  { save = async () => {}, scrobbledAt = null, lastfmUser = null } = {}) {
   state = migrateState(state);
   const services = { ...(state.services || {}) };
+  const lastfmKey = lastfmUser?.toLowerCase() ?? null;
+  const lastfmChanged = !!(lastfmKey && state.lastfmUser && state.lastfmUser !== lastfmKey);
+  if (lastfmKey) state = { ...state, lastfmUser: lastfmKey };
   let recent = [...(state.recent || [])];
   const results = [];
   const newlyExpired = [];
@@ -131,7 +145,8 @@ export async function runAll(state, now, adapters, scrobble, { save = async () =
   const checkpoint = () => save({ ...state, services: { ...services } });
 
   for (const a of adapters) {
-    const svc = services[a.id] || {};
+    let svc = services[a.id] || {};
+    if (lastfmChanged && svc.outbox?.length) svc = { ...svc, outbox: [] };
     services[a.id] = svc;
     const known = !!svc.everConnected;
     const fail = (status, message) => {
@@ -169,14 +184,23 @@ export async function runAll(state, now, adapters, scrobble, { save = async () =
       }
     };
     try {
-      const leftover = svc.outbox || [];
+      let switched = false;
+      if (a.account) {
+        const id = await a.account();
+        if (!id) throw new Error("could not identify the signed-in account");
+        switched = !!(svc.account && svc.account !== id);
+        services[a.id] = switched
+          ? { ...svc, account: id, snapshot: null, lastCheck: null, trackingSince: null }
+          : { ...svc, account: id };
+      }
+      const leftover = services[a.id].outbox || [];
       if (leftover.length) {
         // The first batch may have reached Last.fm before the previous run failed.
         const head = leftover.slice(0, SCROBBLE_BATCH);
         if (!scrobbledAt) throw new Error("cannot verify an interrupted submission");
         const have = await scrobbledAt(head);
         const resend = head.filter((t) => !have.has(t.timestamp));
-        services[a.id] = { ...svc, outbox: [...resend, ...leftover.slice(SCROBBLE_BATCH)] };
+        services[a.id] = { ...services[a.id], outbox: [...resend, ...leftover.slice(SCROBBLE_BATCH)] };
         accepted += head.length - resend.length;
         remember(head.filter((t) => have.has(t.timestamp)));
         await checkpoint();
@@ -187,6 +211,7 @@ export async function runAll(state, now, adapters, scrobble, { save = async () =
       if (tracks.length) await checkpoint();
       await flush();
       let message = (!accepted && note) || `scrobbled ${plural(accepted, "track")}`;
+      if (switched) message = `switched to another account — ${message}`;
       if (ignored) message += ` (${ignored} ignored by Last.fm)`;
       if (skipped) message += `, skipped ${skipped} non-music/too-short`;
       services[a.id] = { ...services[a.id], outbox: [], everConnected: true, status: "ok", message, lastOkAt: now };

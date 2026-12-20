@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { authorizationHeader, clientVersion, fetchHistory, parseDuration, parseHistory } from "../extension/lib/ytm.js";
+import { authorizationHeader, clientVersion, fetchAccount, fetchHistory, parseAccount, parseDuration, parseHistory } from "../extension/lib/ytm.js";
 import { AuthError } from "../extension/lib/errors.js";
 import { item, response, shelf } from "./fixtures/history.js";
 
@@ -84,4 +84,21 @@ test("fetchHistory 401/403 is a login error", async () => {
 test("fetchHistory other HTTP errors are not login errors", async () => {
   const fetchFn = async () => ({ ok: false, status: 500, json: async () => ({ error: { message: "Backend" } }) });
   await assert.rejects(fetchHistory({ cookies: { SAPISID: "a" }, fetchFn }), (e) => !(e instanceof AuthError) && /HTTP 500: Backend/.test(e.message));
+});
+
+const accountMenu = (header) => ({
+  actions: [{ openPopupAction: { popup: { multiPageMenuRenderer: { header: { activeAccountHeaderRenderer: header } } } } }],
+});
+
+test("parseAccount prefers the channel handle, then the account name", () => {
+  assert.equal(parseAccount(accountMenu({ accountName: { runs: [{ text: "Me" }] }, channelHandle: { runs: [{ text: "@me" }] } })), "@me");
+  assert.equal(parseAccount(accountMenu({ accountName: { runs: [{ text: "Me" }] } })), "Me");
+  assert.throws(() => parseAccount({}), /Could not identify/);
+});
+
+test("fetchAccount asks the account menu endpoint", async () => {
+  let url;
+  const fetchFn = async (u) => { url = u; return { ok: true, status: 200, json: async () => accountMenu({ accountName: { runs: [{ text: "Me" }] } }) }; };
+  assert.equal(await fetchAccount({ cookies: { SAPISID: "a" }, fetchFn }), "Me");
+  assert.match(url, /^https:\/\/music\.youtube\.com\/youtubei\/v1\/account\/account_menu/);
 });

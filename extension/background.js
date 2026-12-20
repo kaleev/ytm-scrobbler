@@ -70,6 +70,10 @@ function adapters() {
     ytmAdapter({
       // usable = not turned off in the popup and signed in to music.youtube.com
       connected: async () => !(await get("ytmDisabled", false)) && Object.keys(await ytmCookies()).length > 0,
+      account: async () => {
+        await ensureOriginRule();
+        return ytm.fetchAccount({ cookies: await ytmCookies() });
+      },
       fetchHistory: async () => {
         await ensureOriginRule();
         return ytm.fetchHistory({ cookies: await ytmCookies() });
@@ -77,6 +81,7 @@ function adapters() {
     }),
     yandexAdapter({
       connected: async () => !!(await get("yandexAuth", null))?.token,
+      account: async () => (await get("yandexAuth", null))?.login || null,
       fetchHistory: async () => yandex.fetchHistory({ token: (await get("yandexAuth", null)).token }),
       fetchTracks: async (ids) => yandex.fetchTracks(ids, { token: (await get("yandexAuth", null)).token }),
     }),
@@ -101,6 +106,7 @@ async function run({ force }) {
       const result = await runAll(state, now, adapters(),
         (tracks, onBatch) => lastfm.scrobble(tracks, { ...api, sessionKey: session.key }, onBatch),
         {
+          lastfmUser: session.name,
           save: (s) => set("state", s),
           scrobbledAt: async (tracks) => {
             const ts = tracks.map((t) => t.timestamp);

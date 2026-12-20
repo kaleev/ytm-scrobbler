@@ -15,9 +15,10 @@ const yaEntry = (id, date = TODAY, model = { id, title: `Y${id}`, artists: [{ na
   key: id, trackId: id, date, model,
 });
 
-function ytm({ history = [], connected = true, error } = {}) {
+function ytm({ history = [], connected = true, error, account } = {}) {
   return ytmAdapter({
     connected: async () => connected,
+    account: account === undefined ? undefined : async () => account,
     fetchHistory: async () => { if (error) throw error; return history; },
   });
 }
@@ -283,4 +284,54 @@ test("ignored and skipped counts in message", async () => {
 test("empty history keeps the old snapshot", async () => {
   const r = await runAll({ services: { ytm: { snapshot: ["a"], everConnected: true } } }, NOW, [ytm({ history: [] })], lfm());
   assert.deepEqual(r.state.services.ytm.snapshot, ["a"]);
+});
+
+// ---------- accounts ----------
+
+test("another music account signed in -> fresh snapshot, not its whole history", async () => {
+  const state = { services: { ytm: { snapshot: ["a"], lastCheck: NOW - 60, everConnected: true, account: "@me" } } };
+  const scrobble = lfm();
+  const r = await runAll(state, NOW, [ytm({ history: [ysong("y1"), ysong("y2")], account: "@other" })], scrobble);
+  assert.equal(scrobble.calls.length, 0);
+  const svc = r.state.services.ytm;
+  assert.deepEqual(svc.snapshot, ["y1", "y2"]);
+  assert.equal(svc.account, "@other");
+  assert.equal(svc.trackingSince, NOW);
+  assert.match(r.results[0].message, /^switched to another account — first run/);
+});
+
+test("same music account keeps its snapshot; an old state adopts the account", async () => {
+  for (const account of ["@me", undefined]) {
+    const state = { services: { ytm: { snapshot: ["a"], lastCheck: NOW - 60, everConnected: true, account } } };
+    const scrobble = lfm();
+    const r = await runAll(state, NOW, [ytm({ history: [ysong("x"), ysong("a")], account: "@me" })], scrobble);
+    assert.deepEqual(scrobble.calls[0].map((t) => t.track), ["x"]);
+    assert.equal(r.state.services.ytm.account, "@me");
+  }
+});
+
+test("unidentified music account -> error, snapshot untouched", async () => {
+  const state = { services: { ytm: { snapshot: ["a"], lastCheck: NOW - 60, everConnected: true, account: "@me" } } };
+  const scrobble = lfm();
+  const r = await runAll(state, NOW, [ytm({ history: [ysong("x"), ysong("a")], account: null })], scrobble);
+  assert.equal(scrobble.calls.length, 0);
+  assert.equal(r.state.services.ytm.status, "error");
+  assert.deepEqual(r.state.services.ytm.snapshot, ["a"]);
+});
+
+test("plays waiting for one Last.fm user are not sent to another", async () => {
+  const outbox = [{ artist: "A", track: "x", timestamp: NOW - 100 }];
+  const state = { lastfmUser: "alice", services: { ytm: { snapshot: ["x"], lastCheck: NOW - 60, everConnected: true, outbox } } };
+  const scrobble = lfm();
+  const r = await runAll(state, NOW, [ytm({ history: [ysong("x")] })], scrobble,
+    { lastfmUser: "Bob", scrobbledAt: async () => new Set() });
+  assert.equal(scrobble.calls.length, 0);
+  assert.deepEqual(r.state.services.ytm.outbox, []);
+  assert.equal(r.state.lastfmUser, "bob");
+
+  // same user (any case) -> outbox is resent
+  const r2 = await runAll(state, NOW, [ytm({ history: [ysong("x")] })], scrobble,
+    { lastfmUser: "Alice", scrobbledAt: async () => new Set() });
+  assert.deepEqual(scrobble.calls[0], outbox);
+  assert.deepEqual(r2.state.services.ytm.outbox, []);
 });

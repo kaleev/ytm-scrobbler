@@ -3,7 +3,6 @@
 // browser auth. Parsing mirrors ytmusicapi's get_history / parse_playlist_item.
 
 export const YTM_ORIGIN = "https://music.youtube.com";
-export const BROWSE_URL = `${YTM_ORIGIN}/youtubei/v1/browse?prettyPrint=false`;
 
 import { AuthError } from "./errors.js";
 
@@ -41,13 +40,10 @@ export function clientVersion(date = new Date()) {
   return `1.${d}.01.00`;
 }
 
-/**
- * Fetch and parse the play history (newest first).
- * `cookies`: {SAPISID, __Secure-1PAPISID, __Secure-3PAPISID} values (any subset).
- */
-export async function fetchHistory({ cookies, fetchFn = fetch, now = new Date() }) {
+/** Signed InnerTube POST as the web client; returns the parsed JSON body. */
+async function innertube(endpoint, payload, { cookies, fetchFn = fetch, now = new Date() }) {
   const version = clientVersion(now);
-  const resp = await fetchFn(BROWSE_URL, {
+  const resp = await fetchFn(`${YTM_ORIGIN}/youtubei/v1/${endpoint}?prettyPrint=false`, {
     method: "POST",
     credentials: "include",
     headers: {
@@ -68,7 +64,7 @@ export async function fetchHistory({ cookies, fetchFn = fetch, now = new Date() 
         },
         user: {},
       },
-      browseId: "FEmusic_history",
+      ...payload,
     }),
   });
   if (resp.status === 401 || resp.status === 403) {
@@ -81,7 +77,32 @@ export async function fetchHistory({ cookies, fetchFn = fetch, now = new Date() 
     } catch {}
     throw new YtmError(`YouTube Music returned HTTP ${resp.status}${detail ? `: ${detail}` : ""}`);
   }
-  return parseHistory(await resp.json());
+  return resp.json();
+}
+
+/**
+ * Fetch and parse the play history (newest first).
+ * `cookies`: {SAPISID, __Secure-1PAPISID, __Secure-3PAPISID} values (any subset).
+ */
+export async function fetchHistory(opts) {
+  return parseHistory(await innertube("browse", { browseId: "FEmusic_history" }, opts));
+}
+
+/**
+ * Identity of the signed-in account (channel handle, else account name), as shown in
+ * the web client's account menu (same source as ytmusicapi's get_account_info).
+ */
+export async function fetchAccount(opts) {
+  return parseAccount(await innertube("account/account_menu", {}, opts));
+}
+
+export function parseAccount(body) {
+  const header = nav(body, ["actions", 0, "openPopupAction", "popup", "multiPageMenuRenderer", "header",
+    "activeAccountHeaderRenderer"]);
+  const handle = nav(header, ["channelHandle", "runs", 0, "text"]);
+  const name = nav(header, ["accountName", "runs", 0, "text"]);
+  if (!handle && !name) throw new YtmError("Could not identify the YouTube Music account");
+  return handle || name;
 }
 
 // ---------- parsing ----------
