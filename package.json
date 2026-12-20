@@ -1,10 +1,11 @@
 {
   "name": "ytm-scrobbler",
   "private": true,
+  "license": "0BSD",
   "type": "module",
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
-    "package": "cd extension && zip -r ../ytm-scrobbler.zip . -x '*.DS_Store'",
-    "package:editor": "cd lastfm-editor && zip -r ../lastfm-editor.zip . -x '*.DS_Store'"
+    "package": "cd extension && zip -r ../ytm-scrobbler.zip . -x '*.DS_Store' && cd .. && zip -j ytm-scrobbler.zip LICENSE THIRD_PARTY_NOTICES.md PRIVACY.md",
+    "package:editor": "cd lastfm-editor && zip -r ../lastfm-editor.zip . -x '*.DS_Store' && cd .. && zip -j lastfm-editor.zip LICENSE PRIVACY.md"
   }
 }

@@ -7,6 +7,15 @@ same account. Use either service or both.
 Each service's history is compared with its own local snapshot, and only new plays are
 scrobbled (no server involved).
 
+> **Unofficial, use at your own risk.** This project is not affiliated with or endorsed by
+> YouTube/Google, Yandex or Last.fm. It reads YouTube Music history through the website's
+> internal (undocumented) interface with your browser login, and logs in to Yandex Music
+> with the Yandex Music app's client ID. Both services' terms restrict this kind of
+> automated access, and they may block it or restrict accounts that use it. Last.fm is used
+> through its official API with your own API key. You are responsible for following each
+> service's terms. Both extensions show this notice and ask you to accept it before
+> anything runs. See [PRIVACY.md](PRIVACY.md) for what is stored and where it goes.
+
 - Runs automatically on browser start and **at most once a day** for every connected
   service; **Run now** forces a run.
 - Neither service reports *when* a song was played, so scrobble times are estimated but
@@ -15,9 +24,14 @@ scrobbled (no server involved).
   are spread evenly over that day (after the previous run where possible), in the order
   you played them.
 - Last.fm rejects scrobbles older than 14 days, so after a long break older plays are
-  shifted into the last 14 days: **every song still gets scrobbled**, with approximate times.
+  shifted into the last 14 days, so they are still scrobbled, with approximate times.
 - The first run of each service only takes a snapshot (so already-scrobbled history isn't
-  duplicated).
+  duplicated). Signing in to a different account starts over the same way.
+- New plays are saved, with their timestamps, before they are sent, and leave that queue
+  batch by batch as Last.fm confirms them. A run that fails halfway is resumed next time;
+  plays from a batch whose answer was lost are first looked up in your Last.fm history,
+  so they aren't sent twice. Plays waiting for one Last.fm account are never sent to
+  another one.
 - If a service that was working loses its login (signed out of YouTube Music, Yandex token
   expired), you get a **Chrome notification** once. Services you never connected are
   skipped silently.
@@ -88,7 +102,9 @@ key is saved; uses the connected Last.fm account, or asks for a username):
   next batch starts, row count, newest/oldest timestamp, running total, a SHA-256 checksum
   of the rows and whether it was the last batch. Resuming continues from the last stored
   control record; **Check backup** verifies every batch against its record and the chain
-  between them (no missing, overlapping or damaged batches, no duplicates). Progress is
+  between them (no missing, overlapping or damaged batches, no duplicates), and the total
+  against the number of scrobbles Last.fm reported when the backup started. Unexpected
+  Last.fm responses are retried, never taken as the end of the history. Progress is
   shown in the popup. Pause / Resume at any time; closing the popup or Chrome stopping the
   background worker doesn't lose anything, it continues from the next batch. Each batch is
   "the 200 scrobbles just older than the oldest one saved", so scrobbles added, edited or
@@ -108,12 +124,12 @@ key is saved; uses the connected Last.fm account, or asks for a username):
 npm run package        # creates ytm-scrobbler.zip from extension/
 ```
 
-The zip contains no credentials. Send it; they unzip it somewhere permanent and do the
-setup above with their own Last.fm API account. To update: replace the folder contents
-and click the reload icon on `chrome://extensions` (settings and snapshot are kept).
+The zip contains no credentials (plus the license, notices and privacy policy). Send it;
+they unzip it somewhere permanent and do the setup above with their own Last.fm API
+account. To update: replace the folder contents and click the reload icon on
+`chrome://extensions` (settings and snapshot are kept).
 
-Since the package holds no secrets, it could also be published as an unlisted
-Chrome Web Store item ($5 one-time developer fee) to get automatic updates.
+The extensions are not published on the Chrome Web Store: see the note at the top.
 
 ## Development
 
@@ -127,7 +143,7 @@ npm test               # Node's built-in test runner, no dependencies
 | `extension/lib/ytm.js` | YouTube Music history request (SAPISIDHASH auth) + parsing |
 | `extension/lib/yandex.js` | Yandex Music token handling, history + track requests, parsing |
 | `extension/lib/lastfm.js`, `md5.js` | Last.fm signing, web-auth session, batch scrobbling |
-| `extension/lib/runner.js` | one run over all services: fetch → diff → scrobble → new snapshot, login-expiry tracking |
+| `extension/lib/runner.js` | one run over all services: fetch → diff → outbox + new snapshot → scrobble, account changes, login-expiry tracking |
 | `extension/background.js` | scheduling, cookies, Last.fm/Yandex login, notifications, popup messages |
 | `extension/popup.*` | UI |
 
@@ -140,3 +156,8 @@ npm test               # Node's built-in test runner, no dependencies
 - Yandex "login expired": click **Reconnect** in the popup (or the notification).
 - If you use several Google accounts in one profile, the extension reads the first one
   (`authuser=0`), the default account.
+
+## License
+
+[0BSD](LICENSE): use, copy, modify and distribute freely, with or without attribution.
+Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

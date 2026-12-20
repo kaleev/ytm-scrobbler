@@ -21,6 +21,12 @@ changed its name and your scrobbles are split across several spellings.
 Requires **Last.fm Pro** (editing scrobbles is a Pro feature on the website too) and being
 logged in to www.last.fm in the same Chrome profile. No API key needed.
 
+> **Unofficial, use at your own risk.** Not affiliated with or endorsed by Last.fm. It
+> automates the Last.fm website with your login, which Last.fm's terms may not allow, and
+> edits can't be undone automatically. An edit that fails without a clear answer from
+> Last.fm is never resent: check with **Find scrobbles** before trying again. See
+> [PRIVACY.md](../PRIVACY.md); license: [0BSD](../LICENSE).
+
 ## Why the Artist field didn't change before
 
 Last.fm treats **Artist** and **Album artist** as separate fields. Editing an album only
