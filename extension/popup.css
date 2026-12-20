@@ -34,3 +34,11 @@ footer a { text-decoration: none; }
 #backup-check-result { white-space: pre-line; }
 .ok-text { color: #1f8a4c; }
 #backup-card .small-link { margin-right: 10px; }
+
+#consent { display: none; }
+body.needs-consent #consent { display: block; }
+body.needs-consent > section:not(#consent), body.needs-consent > footer { display: none; }
+.consent-list { padding-left: 18px; }
+.consent-list li { margin-bottom: 4px; }
+.consent-check { display: flex; align-items: center; gap: 6px; color: #111; }
+.consent-check input { display: inline; width: auto; margin: 0; }

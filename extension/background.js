@@ -5,6 +5,7 @@ import * as yandex from "./lib/yandex.js";
 import { isDue, migrateState, runAll, yandexAdapter, ytmAdapter } from "./lib/runner.js";
 import { newBackup, runBackup } from "./lib/backup.js";
 import * as backupDb from "./lib/backupdb.js";
+import { hasConsent } from "./lib/consent.js";
 
 const ALARM = "scrobble-check";
 const ALARM_MINUTES = 60;
@@ -76,6 +77,9 @@ let running = null;
 async function run({ force }) {
   if (running) return running;
   running = (async () => {
+    if (!hasConsent(await get("consent", null))) {
+      return { message: "Open the extension and accept the terms first", error: true };
+    }
     const state = await getState();
     const now = nowSec();
     if (!force && !isDue(state, now)) return { skipped: true, message: "Not due yet" };

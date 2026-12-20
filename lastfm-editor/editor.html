@@ -13,6 +13,29 @@
     <button id="login-check" class="secondary small hidden">Check again</button>
   </header>
 
+  <section class="card" id="consent">
+    <h2>Before you start</h2>
+    <p class="hint">
+      Last.fm Scrobble Editor is an unofficial, free tool. It is not made, endorsed or supported by Last.fm.
+    </p>
+    <ul class="hint consent-list">
+      <li>Last.fm has no API for editing scrobbles, so this page does what the website does when
+        you edit by hand: it reads your library pages and submits Last.fm's own edit form, with
+        your last.fm login, in a background tab. Last.fm's terms may not allow automated use of
+        the website, and Last.fm may restrict accounts that do it.</li>
+      <li>Edits change your Last.fm history and can't be undone automatically (you can edit them
+        back the same way). Automatic edit rules also apply to future scrobbles.</li>
+      <li>Nothing is sent anywhere except to www.last.fm, and nothing is sent to the authors.
+        A saved log contains parts of your library and Last.fm's answers: review it before sharing it.</li>
+    </ul>
+    <p class="hint">
+      Use it at your own risk; you are responsible for following Last.fm's terms.
+      Provided as is, without any warranty.
+    </p>
+    <label class="consent-check"><input type="checkbox" id="consent-accept"> I understand and accept these risks</label>
+    <div class="row"><button id="consent-continue" disabled>Continue</button></div>
+  </section>
+
   <section class="card">
     <h2>Duplicate artists</h2>
     <p class="hint">

@@ -10,6 +10,33 @@
     <h1>YTM Scrobbler</h1>
   </header>
 
+  <section class="card" id="consent">
+    <h2>Before you start</h2>
+    <p class="hint">
+      YTM Scrobbler is an unofficial, free tool. It is not made, endorsed or supported by
+      YouTube, Google, Yandex or Last.fm.
+    </p>
+    <ul class="hint consent-list">
+      <li><b>YouTube Music</b>: your history is read through the website's internal interface,
+        using this browser's YouTube Music login. That is not an official API: YouTube's terms
+        don't allow automated access, and Google may restrict accounts that use it.</li>
+      <li><b>Yandex Music</b>: the login uses the Yandex Music app's own client ID, not one
+        registered for this tool. Yandex may block such logins or restrict your account.</li>
+      <li><b>Last.fm</b>: the official Last.fm API, with your own API key.</li>
+    </ul>
+    <p class="hint">
+      Everything stays in this browser: your Last.fm key and session, the Yandex token,
+      snapshots and backups are stored locally and only sent to the service they belong to.
+      Nothing is sent to the authors. Removing the extension deletes it all.
+    </p>
+    <p class="hint">
+      Use it at your own risk; you are responsible for following each service's terms.
+      Provided as is, without any warranty.
+    </p>
+    <label class="hint consent-check"><input type="checkbox" id="consent-accept"> I understand and accept these risks</label>
+    <button id="consent-continue" disabled>Continue</button>
+  </section>
+
   <section class="card">
     <h2>YouTube Music</h2>
     <div class="row">

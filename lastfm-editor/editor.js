@@ -623,4 +623,19 @@ $("debug").onclick = () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 };
 
-checkLogin();
+// ---------- consent ----------
+// Accepted once on this page (extension origin); again if CONSENT_VERSION changes.
+
+const CONSENT_VERSION = "1";
+function start() {
+  const ok = localStorage.getItem("consent") === CONSENT_VERSION;
+  document.body.classList.toggle("needs-consent", !ok);
+  if (ok) checkLogin();
+}
+$("consent-accept").onchange = () => { $("consent-continue").disabled = !$("consent-accept").checked; };
+$("consent-continue").onclick = () => {
+  localStorage.setItem("consent", CONSENT_VERSION);
+  start();
+};
+
+start();

@@ -1,5 +1,6 @@
 import { allBatches } from "./lib/backupdb.js";
 import { verifyBackup, PAGE_SIZE } from "./lib/backup.js";
+import { CONSENT_VERSION, hasConsent } from "./lib/consent.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (type, extra = {}) => chrome.runtime.sendMessage({ type, ...extra });
@@ -272,4 +273,17 @@ $("backup-show").onclick = async (e) => {
   if (r?.error) showMessage(r.message, true);
 };
 
-refresh();
+// ---------- consent ----------
+
+async function start() {
+  const ok = hasConsent((await chrome.storage.local.get("consent")).consent);
+  document.body.classList.toggle("needs-consent", !ok);
+  if (ok) refresh();
+}
+$("consent-accept").onchange = () => { $("consent-continue").disabled = !$("consent-accept").checked; };
+$("consent-continue").onclick = async () => {
+  await chrome.storage.local.set({ consent: { version: CONSENT_VERSION, acceptedAt: Math.floor(Date.now() / 1000) } });
+  start();
+};
+
+start();
