@@ -33,7 +33,10 @@ function ya({ entries = [], connected = true, error, models = new Map() } = {}) 
 }
 function lfm(impl) {
   const calls = [];
-  const fn = async (tracks) => { calls.push(tracks); return impl ? impl(tracks) : { accepted: tracks.length, ignored: 0 }; };
+  const fn = async (tracks, onBatch) => {
+    calls.push(tracks);
+    return impl ? impl(tracks, onBatch) : { accepted: tracks.length, ignored: 0 };
+  };
   fn.calls = calls;
   return fn;
 }
@@ -176,19 +179,77 @@ test("transient failure in one service doesn't block the other and triggers a re
   assert.match(r.state.lastError, /Yandex Music: network down/);
 });
 
-test("Last.fm failure leaves that service's snapshot unchanged for retry", async () => {
+test("Last.fm failure keeps the plays in the outbox and resends them next run", async () => {
   const state = { services: { ytm: { snapshot: ["a"], lastCheck: NOW - 60, everConnected: true } } };
-  const r = await runAll(state, NOW, [ytm({ history: [ysong("x"), ysong("a")] })], lfm(() => { throw new Error("Last.fm down"); }));
-  assert.deepEqual(r.state.services.ytm.snapshot, ["a"]);
+  const history = [ysong("x"), ysong("a")];
+  const saves = [];
+  const r = await runAll(state, NOW, [ytm({ history })], lfm(() => { throw new Error("Last.fm down"); }),
+    { save: async (s) => saves.push(s) });
+  const svc = r.state.services.ytm;
+  assert.equal(svc.status, "error");
+  assert.deepEqual(svc.snapshot, ["x", "a"]);
+  assert.deepEqual(svc.outbox.map((t) => t.track), ["x"]);
+  // the outbox was saved before anything was sent
+  assert.deepEqual(saves[0].services.ytm.outbox.map((t) => t.track), ["x"]);
+
+  const scrobble = lfm();
+  const checked = [];
+  const r2 = await runAll(r.state, NOW + 3600, [ytm({ history })], scrobble,
+    { scrobbledAt: async (ts) => { checked.push(ts); return new Set(); } });
+  assert.deepEqual(scrobble.calls.map((c) => c.map((t) => t.track)), [["x"]]);
+  assert.deepEqual(checked[0].map((t) => t.timestamp), svc.outbox.map((t) => t.timestamp)); // same timestamps
+  assert.deepEqual(r2.state.services.ytm.outbox, []);
+  assert.equal(r2.state.services.ytm.status, "ok");
+  assert.match(r2.results[0].message, /scrobbled 1 track$/);
+});
+
+test("partial batch failure: acknowledged batches are never resent", async () => {
+  const state = { services: { ytm: { snapshot: ["old"], lastCheck: NOW - 60, everConnected: true } } };
+  const history = [...Array.from({ length: 120 }, (_, i) => ysong(`v${i}`)), ysong("old")];
+  const saves = [];
+  const r = await runAll(state, NOW, [ytm({ history })], lfm(async (tracks, onBatch) => {
+    await onBatch(50); // first batch acknowledged
+    throw new Error("HTTP 503");
+  }), { save: async (s) => saves.push(s) });
+  const outbox = r.state.services.ytm.outbox;
+  assert.equal(outbox.length, 70);
+  assert.equal(outbox[0].track, "v50");
+  assert.equal(saves.at(-1).services.ytm.outbox.length, 70); // progress saved before the failure
+  assert.equal(r.state.recent.length, 30);
+
+  // The batch in flight (v50..v99) partly reached Last.fm; only the rest is resent.
+  const have = new Set(outbox.slice(0, 10).map((t) => t.timestamp));
+  const scrobble = lfm();
+  const checked = [];
+  const r2 = await runAll(r.state, NOW + 3600, [ytm({ history })], scrobble,
+    { scrobbledAt: async (ts) => { checked.push(ts); return have; } });
+  assert.equal(checked[0].length, 50); // only the first batch needs checking
+  assert.deepEqual(scrobble.calls[0].map((t) => t.track), outbox.slice(10).map((t) => t.track));
+  assert.equal(r2.results[0].scrobbled, 70);
+  assert.deepEqual(r2.state.services.ytm.outbox, []);
+});
+
+test("a leftover outbox is not resent when it cannot be verified", async () => {
+  const outbox = [{ artist: "A", track: "x", timestamp: NOW - 100 }];
+  const state = { services: { ytm: { snapshot: ["x"], lastCheck: NOW - 60, everConnected: true, outbox } } };
+  const scrobble = lfm();
+  const r = await runAll(state, NOW, [ytm({ history: [ysong("x")] })], scrobble,
+    { scrobbledAt: async () => { throw new Error("Last.fm down"); } });
+  assert.equal(scrobble.calls.length, 0);
+  assert.deepEqual(r.state.services.ytm.outbox, outbox);
   assert.equal(r.state.services.ytm.status, "error");
 });
 
-test("revoked Last.fm session aborts the run", async () => {
+test("revoked Last.fm session aborts the run after saving the outbox", async () => {
   const state = { services: { ytm: { snapshot: ["a"], lastCheck: NOW - 60, everConnected: true } } };
+  const saves = [];
   await assert.rejects(
-    runAll(state, NOW, [ytm({ history: [ysong("x"), ysong("a")] })], lfm(() => { throw new LastfmError("Invalid session", 9); })),
+    runAll(state, NOW, [ytm({ history: [ysong("x"), ysong("a")] })], lfm(() => { throw new LastfmError("Invalid session", 9); }),
+      { save: async (s) => saves.push(s) }),
     (e) => e.code === 9,
   );
+  assert.deepEqual(saves.at(-1).services.ytm.outbox.map((t) => t.track), ["x"]);
+  assert.deepEqual(saves.at(-1).services.ytm.snapshot, ["x", "a"]);
 });
 
 // ---------- YouTube specifics ----------

@@ -98,8 +98,15 @@ async function run({ force }) {
       return { message: !api ? "Set your Last.fm API key first" : "Connect Last.fm first", error: true };
     }
     try {
-      const result = await runAll(state, now, adapters(), (tracks) =>
-        lastfm.scrobble(tracks, { ...api, sessionKey: session.key }));
+      const result = await runAll(state, now, adapters(),
+        (tracks, onBatch) => lastfm.scrobble(tracks, { ...api, sessionKey: session.key }, onBatch),
+        {
+          save: (s) => set("state", s),
+          scrobbledAt: async (tracks) => {
+            const ts = tracks.map((t) => t.timestamp);
+            return lastfm.scrobbledTimestamps(session.name, Math.min(...ts), Math.max(...ts), api);
+          },
+        });
       await set("state", result.state);
       for (const id of result.newlyExpired) notifyExpired(id);
       const problem = result.results.some((r) => r.status === "auth" || r.status === "error");
@@ -108,7 +115,8 @@ async function run({ force }) {
     } catch (e) {
       const message = e?.message || String(e);
       if (e?.code === 9) await remove("lastfmSession"); // Last.fm session revoked
-      await set("state", { ...state, lastAttemptAt: now, lastError: message, lastMessage: `Error: ${message}` });
+      // keep the outbox progress the run saved before it was aborted
+      await set("state", { ...(await getState()), lastAttemptAt: now, lastError: message, lastMessage: `Error: ${message}` });
       await setBadge("!", "#c62828");
       return { message: `Error: ${message}`, error: true };
     }

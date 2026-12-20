@@ -1,14 +1,19 @@
 // One scrobble run over all music services, independent of Chrome APIs (everything
 // is injected) so it can be unit-tested.
 //
-// Each service has its own snapshot and is scrobbled independently: a service's
-// snapshot only advances after Last.fm accepted its scrobbles, so a failed run is
-// simply retried next time without losing or duplicating plays.
+// Each service has its own snapshot and is scrobbled independently. New plays go
+// into the service's outbox (with their final timestamps) together with the new
+// snapshot, before anything is sent; each batch leaves the outbox once Last.fm
+// acknowledged it. A failed or interrupted submission is resumed from the outbox on
+// the next run, and the one batch that may have reached Last.fm without an answer
+// is first checked against the user's Last.fm history, so plays are neither lost nor
+// scrobbled twice.
 import {
   assignDayTimestamps, assignWindowTimestamps, daySnapshot, findNewDayPlays, findNewPlays, labelWindow,
   toTrack as ytmToTrack,
 } from "./core.js";
 import { toTrack as yandexToTrack } from "./yandex.js";
+import { SCROBBLE_BATCH } from "./lastfm.js";
 
 export const DAY = 24 * 3600;
 export const RETRY_AFTER_FAILURE = 3 * 3600;
@@ -104,15 +109,18 @@ export function yandexAdapter({ connected, fetchHistory, fetchTracks }) {
 /**
  * @param state     persisted state ({services: {id: svcState}, recent, …})
  * @param adapters  service adapters (see above)
- * @param scrobble  tracks -> Promise<{accepted, ignored}>
+ * @param scrobble  (tracks, onBatch) -> Promise<{accepted, ignored}>; awaits onBatch(count)
+ *                  after each acknowledged batch
+ * @param save      state -> Promise; persists progress mid-run (outbox checkpoints)
+ * @param scrobbledAt  tracks -> Promise<Set of timestamps Last.fm already has among them>
  * @returns {state, results: [{id, label, status, message}], newlyExpired: [id], message}
  *
  * Per service: not connected and never worked -> skipped silently; not connected or
  * login rejected after it worked before -> status "auth" (newlyExpired the first time);
  * other failures -> status "error" (retried sooner). A rejected Last.fm session
- * (error 9) aborts the whole run.
+ * (error 9) aborts the whole run; progress saved so far stays saved.
  */
-export async function runAll(state, now, adapters, scrobble) {
+export async function runAll(state, now, adapters, scrobble, { save = async () => {}, scrobbledAt = null } = {}) {
   state = migrateState(state);
   const services = { ...(state.services || {}) };
   let recent = [...(state.recent || [])];
@@ -120,12 +128,14 @@ export async function runAll(state, now, adapters, scrobble) {
   const newlyExpired = [];
   let transientError = null;
   let anyOk = false;
+  const checkpoint = () => save({ ...state, services: { ...services } });
 
   for (const a of adapters) {
     const svc = services[a.id] || {};
+    services[a.id] = svc;
     const known = !!svc.everConnected;
     const fail = (status, message) => {
-      services[a.id] = { ...svc, status, message };
+      services[a.id] = { ...services[a.id], status, message };
       results.push({ id: a.id, label: a.label, status, message });
       if (status === "auth" && known && svc.status !== "auth") newlyExpired.push(a.id);
       if (status === "error") transientError = `${a.label}: ${message}`;
@@ -136,17 +146,51 @@ export async function runAll(state, now, adapters, scrobble) {
       else services[a.id] = { ...svc, status: null, message: null };
       continue;
     }
+    let accepted = 0;
+    let ignored = 0;
+    const remember = (tracks) => // tracks are newest first; recent is oldest first
+      recent.push(...tracks.slice().reverse().map((t) => ({ source: a.id, text: `${t.artist} — ${t.track}` })));
+    // Send the outbox; drop each batch from it (and save) as soon as Last.fm acknowledged it.
+    const flush = async () => {
+      const outbox = services[a.id].outbox || [];
+      if (!outbox.length) return;
+      let done = 0;
+      try {
+        const r = await scrobble(outbox, async (count) => {
+          done += count;
+          services[a.id] = { ...services[a.id], outbox: outbox.slice(done) };
+          await checkpoint();
+        });
+        done = outbox.length;
+        accepted += r.accepted;
+        ignored += r.ignored;
+      } finally {
+        remember(outbox.slice(0, done));
+      }
+    };
     try {
-      const { tracks, next, note, skipped = 0 } = await a.check(svc, now);
-      let accepted = 0;
-      let ignored = 0;
-      if (tracks.length) ({ accepted, ignored } = await scrobble(tracks));
-      let message = note || `scrobbled ${plural(accepted, "track")}`;
+      const leftover = svc.outbox || [];
+      if (leftover.length) {
+        // The first batch may have reached Last.fm before the previous run failed.
+        const head = leftover.slice(0, SCROBBLE_BATCH);
+        if (!scrobbledAt) throw new Error("cannot verify an interrupted submission");
+        const have = await scrobbledAt(head);
+        const resend = head.filter((t) => !have.has(t.timestamp));
+        services[a.id] = { ...svc, outbox: [...resend, ...leftover.slice(SCROBBLE_BATCH)] };
+        accepted += head.length - resend.length;
+        remember(head.filter((t) => have.has(t.timestamp)));
+        await checkpoint();
+        await flush();
+      }
+      const { tracks, next, note, skipped = 0 } = await a.check(services[a.id], now);
+      services[a.id] = { ...services[a.id], ...next, outbox: tracks };
+      if (tracks.length) await checkpoint();
+      await flush();
+      let message = (!accepted && note) || `scrobbled ${plural(accepted, "track")}`;
       if (ignored) message += ` (${ignored} ignored by Last.fm)`;
       if (skipped) message += `, skipped ${skipped} non-music/too-short`;
-      services[a.id] = { ...next, everConnected: true, status: "ok", message, lastOkAt: now };
+      services[a.id] = { ...services[a.id], outbox: [], everConnected: true, status: "ok", message, lastOkAt: now };
       results.push({ id: a.id, label: a.label, status: "ok", message, scrobbled: accepted });
-      recent.push(...tracks.slice().reverse().map((t) => ({ source: a.id, text: `${t.artist} — ${t.track}` })));
       anyOk = true;
     } catch (e) {
       if (e?.name === "LastfmError" && e.code === 9) throw e; // Last.fm session revoked

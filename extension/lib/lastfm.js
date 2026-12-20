@@ -79,14 +79,19 @@ export async function getSession(token, opts) {
   return { key: body.session.key, name: body.session.name };
 }
 
-/** Scrobble tracks ({artist, track, timestamp, album?, duration?}). Returns {accepted, ignored}. */
-export async function scrobble(tracks, opts) {
+export const SCROBBLE_BATCH = 50; // API limit per track.scrobble request
+
+/**
+ * Scrobble tracks ({artist, track, timestamp, album?, duration?}). Returns {accepted, ignored}.
+ * onBatch(count) is awaited after each batch Last.fm acknowledged, so callers can record
+ * progress and never resubmit an acknowledged batch.
+ */
+export async function scrobble(tracks, opts, onBatch = null) {
   let accepted = 0;
   let ignored = 0;
-  for (let start = 0; start < tracks.length; start += 50) {
-    // API limit: 50 per request
+  for (let start = 0; start < tracks.length; start += SCROBBLE_BATCH) {
     const params = {};
-    tracks.slice(start, start + 50).forEach((tr, i) => {
+    tracks.slice(start, start + SCROBBLE_BATCH).forEach((tr, i) => {
       params[`artist[${i}]`] = tr.artist;
       params[`track[${i}]`] = tr.track;
       params[`timestamp[${i}]`] = String(tr.timestamp);
@@ -97,12 +102,13 @@ export async function scrobble(tracks, opts) {
     const attr = body.scrobbles?.["@attr"];
     const a = Number(attr?.accepted);
     const i = Number(attr?.ignored);
-    const count = Math.min(50, tracks.length - start);
+    const count = Math.min(SCROBBLE_BATCH, tracks.length - start);
     if (!Number.isInteger(a) || !Number.isInteger(i) || a < 0 || i < 0 || a + i !== count) {
       throw new LastfmError("track.scrobble: invalid acknowledgement");
     }
     accepted += a;
     ignored += i;
+    if (onBatch) await onBatch(count);
   }
   return { accepted, ignored };
 }
@@ -127,8 +133,31 @@ export async function get(method, params, { apiKey, fetchFn = fetch }) {
 }
 
 /** One page of a user's scrobbles, newest first (user.getRecentTracks). */
-export function recentTracksPage(page, { user, to, limit = 200 }, opts) {
+export function recentTracksPage(page, { user, from, to, limit = 200 }, opts) {
   const params = { user, page: String(page), limit: String(limit) };
+  if (from) params.from = String(from);
   if (to) params.to = String(to);
   return get("user.getRecentTracks", params, opts);
+}
+
+const MAX_CHECK_PAGES = 10;
+
+/**
+ * Timestamps (unix seconds) of the user's scrobbles between from and to, inclusive.
+ * Used to find out which tracks of an interrupted submission Last.fm already has.
+ */
+export async function scrobbledTimestamps(user, from, to, opts) {
+  const seen = new Set();
+  for (let page = 1; page <= MAX_CHECK_PAGES; page++) {
+    const body = await recentTracksPage(page, { user, from: from - 1, to: to + 1 }, opts);
+    const rt = body.recenttracks;
+    if (!rt || typeof rt !== "object") throw new LastfmError("user.getRecentTracks: invalid response");
+    const list = Array.isArray(rt.track) ? rt.track : rt.track ? [rt.track] : [];
+    for (const t of list) {
+      const uts = Number(t?.date?.uts);
+      if (Number.isInteger(uts) && uts >= from && uts <= to) seen.add(uts);
+    }
+    if (page >= Number(rt["@attr"]?.totalPages || 1)) return seen;
+  }
+  throw new LastfmError("user.getRecentTracks: too many scrobbles to check");
 }

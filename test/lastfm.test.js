@@ -100,3 +100,35 @@ test("scrobble rejects failed or incomplete acknowledgements", async () => {
     await assert.rejects(lastfm.scrobble(tracks, { apiKey: "k", secret: "s", fetchFn: async () => response }), /invalid/);
   }
 });
+
+test("scrobble reports each acknowledged batch and stops at the failed one", async () => {
+  let n = 0;
+  const fetchFn = async (url, init) => {
+    const size = [...new URLSearchParams(init.body).keys()].filter((k) => k.startsWith("artist[")).length;
+    if (++n === 2) return jsonResp({}, 503);
+    return jsonResp({ scrobbles: { "@attr": { accepted: String(size), ignored: "0" } } });
+  };
+  const tracks = Array.from({ length: 120 }, (_, i) => ({ artist: "A", track: `T${i}`, timestamp: i }));
+  const done = [];
+  await assert.rejects(lastfm.scrobble(tracks, { apiKey: "k", secret: "s", fetchFn }, async (c) => done.push(c)), /HTTP 503/);
+  assert.deepEqual(done, [50]);
+});
+
+test("scrobbledTimestamps pages through the range and skips now playing", async () => {
+  const urls = [];
+  const pages = {
+    1: { recenttracks: { track: [{ "@attr": { nowplaying: "true" } }, { date: { uts: "105" } }, { date: { uts: "99" } }], "@attr": { totalPages: "2" } } },
+    2: { recenttracks: { track: { date: { uts: "100" } }, "@attr": { totalPages: "2" } } },
+  };
+  const fetchFn = async (url) => {
+    const u = new URL(url);
+    urls.push(u);
+    return jsonResp(pages[u.searchParams.get("page")]);
+  };
+  const seen = await lastfm.scrobbledTimestamps("me", 100, 110, { apiKey: "k", fetchFn });
+  assert.deepEqual([...seen].sort(), [100, 105]);
+  assert.equal(urls[0].searchParams.get("from"), "99");
+  assert.equal(urls[0].searchParams.get("to"), "111");
+  assert.equal(urls[0].searchParams.get("user"), "me");
+  await assert.rejects(lastfm.scrobbledTimestamps("me", 1, 2, { apiKey: "k", fetchFn: async () => jsonResp({}) }), /invalid/);
+});
