@@ -96,3 +96,15 @@ def test_manual_run_error_returns_json(client, main_module, monkeypatch):
     monkeypatch.setattr(scrobble, "scrobble_user", boom)
     r = client.post("/scrobble/me")
     assert r.status_code == 500 and r.json() == {"message": "Error: kaboom"}
+
+
+def test_dashboard_escapes_account_and_track_text(main_module):
+    evil = "<script>alert(1)</script>"
+    html = main_module._page_dashboard(f"a{evil}@b", "A", True, True, evil, None, [f"Artist — {evil}"])
+    assert evil not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+
+
+def test_google_error_is_escaped(client):
+    r = client.get("/auth/google/callback", params={"error": "<img src=x onerror=alert(1)>"})
+    assert "<img" not in r.text and "&lt;img" in r.text

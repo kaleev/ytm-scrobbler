@@ -1,6 +1,7 @@
 """YouTube Music → Last.fm scrobbler web app."""
 import hashlib
 import hmac
+from html import escape
 import logging
 import os
 import secrets
@@ -83,7 +84,7 @@ async def auth_google_callback(
     request: Request, code: str = None, state: str = None, error: str = None
 ):
     if error or not code:
-        return HTMLResponse(f"<p>Google error: {error or 'no code'}. <a href='/'>Back</a></p>")
+        return HTMLResponse(f"<p>Google error: {escape(error or 'no code')}. <a href='/'>Back</a></p>")
     if state != request.session.pop("oauth_state", None):
         raise HTTPException(400, "OAuth state mismatch")
 
@@ -159,12 +160,12 @@ async def auth_lastfm_callback(request: Request, token: str = None):
         })).json()
 
     if "error" in data:
-        return HTMLResponse(f"<p>Last.fm error: {data.get('message')}. <a href='/'>Back</a></p>")
+        return HTMLResponse(f"<p>Last.fm error: {escape(str(data.get('message')))}. <a href='/'>Back</a></p>")
 
     lastfm_name = data["session"]["name"]
     if ALLOWED_LASTFM_USERS and lastfm_name.lower() not in ALLOWED_LASTFM_USERS:
         return HTMLResponse(
-            f"<p>Last.fm account <b>{lastfm_name}</b> is not on the invite list. "
+            f"<p>Last.fm account <b>{escape(lastfm_name)}</b> is not on the invite list. "
             "Ask the owner to add you.</p>"
         )
 
@@ -246,12 +247,12 @@ def _page_message(title: str, body_html: str, action_html: str = "") -> str:
 def _page_dashboard(email, name, ytm_ok, lfm_ok, lfm_name, last_track, recent):
     def chip(ok, label): return f'<span style="background:{"#e7f5ec" if ok else "#fdecea"};color:{"#1f8a4c" if ok else "#c62828"};padding:3px 10px;border-radius:99px;font-size:13px;font-weight:600">{label}</span>'
     ytm_chip = chip(ytm_ok, "✓ YouTube Music connected" if ytm_ok else "✗ Not connected")
-    lfm_chip = chip(lfm_ok, f"✓ Last.fm: {lfm_name}" if lfm_ok else "✗ Not connected")
+    lfm_chip = chip(lfm_ok, f"✓ Last.fm: {escape(str(lfm_name))}" if lfm_ok else "✗ Not connected")
     ytm_btn = "" if ytm_ok else '<a class="btn" href="/auth/google">Reconnect YouTube Music</a>'
     lfm_btn = "" if lfm_ok else '<a class="btn secondary" href="/auth/lastfm">Connect Last.fm</a>'
     recent_html = ""
     if recent:
-        tracks = "".join(f"<li>{t}</li>" for t in reversed(recent))
+        tracks = "".join(f"<li>{escape(str(t))}</li>" for t in reversed(recent))
         recent_html = f'<div class="card"><h3>Recent scrobbles</h3><ol style="margin:0;padding-left:20px;color:#444">{tracks}</ol></div>'
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -271,7 +272,7 @@ def _page_dashboard(email, name, ytm_ok, lfm_ok, lfm_name, last_track, recent):
 </style></head>
 <body><main>
   <h1>🎵 YTM Scrobbler</h1>
-  <p class="sub">Signed in as {email} · <a href="/logout">Sign out</a></p>
+  <p class="sub">Signed in as {escape(email)} · <a href="/logout">Sign out</a></p>
   <div class="card"><h3>YouTube Music</h3><div class="row">{ytm_chip}</div>{ytm_btn}</div>
   <div class="card"><h3>Last.fm</h3><div class="row">{lfm_chip}</div>{lfm_btn}</div>
   <div class="card">
