@@ -10,6 +10,32 @@ export class YtmError extends Error {}
 
 // ---------- request ----------
 
+/**
+ * declarativeNetRequest rule: the browser sends our own Origin (chrome-extension://…) on
+ * the extension's requests; make its InnerTube calls look like they come from
+ * music.youtube.com. Only requests this extension makes itself (initiator = our id, not
+ * from a tab) are changed; the user's own browsing and other extensions are left alone.
+ */
+export function originRule(id, extensionId, tabIdNone = -1) {
+  return {
+    id,
+    priority: 1,
+    action: {
+      type: "modifyHeaders",
+      requestHeaders: [
+        { header: "origin", operation: "set", value: YTM_ORIGIN },
+        { header: "referer", operation: "set", value: `${YTM_ORIGIN}/` },
+      ],
+    },
+    condition: {
+      urlFilter: "||music.youtube.com/youtubei/",
+      initiatorDomains: [extensionId],
+      tabIds: [tabIdNone],
+      resourceTypes: ["xmlhttprequest", "other"],
+    },
+  };
+}
+
 async function sha1Hex(text) {
   const buf = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");

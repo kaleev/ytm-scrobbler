@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { authorizationHeader, clientVersion, fetchAccount, fetchHistory, parseAccount, parseDuration, parseHistory } from "../extension/lib/ytm.js";
+import { authorizationHeader, clientVersion, fetchAccount, originRule, fetchHistory, parseAccount, parseDuration, parseHistory } from "../extension/lib/ytm.js";
 import { AuthError } from "../extension/lib/errors.js";
 import { item, response, shelf } from "./fixtures/history.js";
 
@@ -101,4 +101,13 @@ test("fetchAccount asks the account menu endpoint", async () => {
   const fetchFn = async (u) => { url = u; return { ok: true, status: 200, json: async () => accountMenu({ accountName: { runs: [{ text: "Me" }] } }) }; };
   assert.equal(await fetchAccount({ cookies: { SAPISID: "a" }, fetchFn }), "Me");
   assert.match(url, /^https:\/\/music\.youtube\.com\/youtubei\/v1\/account\/account_menu/);
+});
+
+test("originRule only rewrites this extension's own InnerTube requests", () => {
+  const r = originRule(1, "abcdefghijklmnop", -1);
+  assert.deepEqual(r.condition.initiatorDomains, ["abcdefghijklmnop"]);
+  assert.deepEqual(r.condition.tabIds, [-1]);
+  assert.equal(r.condition.urlFilter, "||music.youtube.com/youtubei/");
+  assert.deepEqual(r.action.requestHeaders.map((h) => [h.header, h.value]),
+    [["origin", "https://music.youtube.com"], ["referer", "https://music.youtube.com/"]]);
 });

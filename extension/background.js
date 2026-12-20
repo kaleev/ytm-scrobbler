@@ -39,27 +39,10 @@ async function ytmCookies() {
   return out;
 }
 
-// The browser sends our own Origin (chrome-extension://…) on the extension's requests;
-// make InnerTube calls look like they come from music.youtube.com.
 async function ensureOriginRule() {
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: [ORIGIN_RULE_ID],
-    addRules: [{
-      id: ORIGIN_RULE_ID,
-      priority: 1,
-      action: {
-        type: "modifyHeaders",
-        requestHeaders: [
-          { header: "origin", operation: "set", value: ytm.YTM_ORIGIN },
-          { header: "referer", operation: "set", value: `${ytm.YTM_ORIGIN}/` },
-        ],
-      },
-      condition: {
-        urlFilter: "||music.youtube.com/youtubei/",
-        tabIds: [chrome.tabs.TAB_ID_NONE],
-        resourceTypes: ["xmlhttprequest", "other"],
-      },
-    }],
+    addRules: [ytm.originRule(ORIGIN_RULE_ID, chrome.runtime.id, chrome.tabs.TAB_ID_NONE)],
   });
 }
 
