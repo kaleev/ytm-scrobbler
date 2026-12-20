@@ -40,6 +40,9 @@ export async function call(method, params, { apiKey, secret, sessionKey = null, 
   if (body && body.error) {
     throw new LastfmError(`${method}: error ${body.error}: ${body.message}`, Number(body.error));
   }
+  if (resp.status < 200 || resp.status >= 300 || !body || typeof body !== "object") {
+    throw new LastfmError(`${method}: HTTP ${resp.status}, invalid response`);
+  }
   return body;
 }
 
@@ -91,9 +94,15 @@ export async function scrobble(tracks, opts) {
       if (tr.duration) params[`duration[${i}]`] = String(tr.duration);
     });
     const body = await call("track.scrobble", params, opts);
-    const attr = (body.scrobbles && body.scrobbles["@attr"]) || {};
-    accepted += Number(attr.accepted || 0);
-    ignored += Number(attr.ignored || 0);
+    const attr = body.scrobbles?.["@attr"];
+    const a = Number(attr?.accepted);
+    const i = Number(attr?.ignored);
+    const count = Math.min(50, tracks.length - start);
+    if (!Number.isInteger(a) || !Number.isInteger(i) || a < 0 || i < 0 || a + i !== count) {
+      throw new LastfmError("track.scrobble: invalid acknowledgement");
+    }
+    accepted += a;
+    ignored += i;
   }
   return { accepted, ignored };
 }
@@ -110,6 +119,9 @@ export async function get(method, params, { apiKey, fetchFn = fetch }) {
   }
   if (body && body.error) {
     throw new LastfmError(`${method}: error ${body.error}: ${body.message}`, Number(body.error));
+  }
+  if (resp.status < 200 || resp.status >= 300 || !body || typeof body !== "object") {
+    throw new LastfmError(`${method}: HTTP ${resp.status}, invalid response`);
   }
   return body;
 }

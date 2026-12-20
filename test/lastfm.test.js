@@ -46,16 +46,16 @@ test("scrobble batches by 50 and sums results", async () => {
     const p = new URLSearchParams(init.body);
     sizes.push([...p.keys()].filter((k) => k.startsWith("artist[")).length);
     assert.equal(p.get("method"), "track.scrobble");
-    return jsonResp({ scrobbles: { "@attr": { accepted: "40", ignored: "1" } } });
+    return jsonResp({ scrobbles: { "@attr": { accepted: String(sizes.at(-1) - 1), ignored: "1" } } });
   };
   const tracks = Array.from({ length: 120 }, (_, i) => ({ artist: "A", track: `T${i}`, timestamp: i }));
-  assert.deepEqual(await lastfm.scrobble(tracks, { apiKey: "k", secret: "s", sessionKey: "sk", fetchFn }), { accepted: 120, ignored: 3 });
+  assert.deepEqual(await lastfm.scrobble(tracks, { apiKey: "k", secret: "s", sessionKey: "sk", fetchFn }), { accepted: 117, ignored: 3 });
   assert.deepEqual(sizes, [50, 50, 20]);
 });
 
 test("scrobble optional fields", async () => {
   let p;
-  const fetchFn = async (url, init) => { p = new URLSearchParams(init.body); return jsonResp({}); };
+  const fetchFn = async (url, init) => { p = new URLSearchParams(init.body); return jsonResp({ scrobbles: { "@attr": { accepted: "1", ignored: "0" } } }); };
   await lastfm.scrobble([{ artist: "A", track: "T", timestamp: 5, album: "Al", duration: 180 }], { apiKey: "k", secret: "s", sessionKey: "sk", fetchFn });
   assert.equal(p.get("album[0]"), "Al");
   assert.equal(p.get("duration[0]"), "180");
@@ -92,4 +92,11 @@ test("validateCredentials maps key/secret errors", async () => {
   await assert.rejects(lastfm.validateCredentials(opts(10)), /Invalid Last.fm API key/);
   await assert.rejects(lastfm.validateCredentials(opts(13)), /Invalid Last.fm shared secret/);
   await assert.rejects(lastfm.validateCredentials(opts(11)), /error 11/);
+});
+
+test("scrobble rejects failed or incomplete acknowledgements", async () => {
+  const tracks = [{ artist: "A", track: "T", timestamp: 5 }];
+  for (const response of [jsonResp({}, 503), jsonResp({}), jsonResp({ scrobbles: { "@attr": { accepted: "0", ignored: "0" } } })]) {
+    await assert.rejects(lastfm.scrobble(tracks, { apiKey: "k", secret: "s", fetchFn: async () => response }), /invalid/);
+  }
 });
