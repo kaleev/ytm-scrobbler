@@ -13,18 +13,38 @@ const FULL_MODELS = 200;
 
 export class YandexError extends Error {}
 
-/** Extract {token, expiresIn} from the implicit-flow redirect URL, or null. */
-export function tokenFromRedirect(url) {
+// Where Yandex sends the browser back with the token (the Yandex Music client's redirect).
+export const REDIRECT_HOSTS = new Set(["music.yandex.ru", "music.yandex.com", "music.yandex.by", "music.yandex.kz", "music.yandex.uz"]);
+
+/** Authorize URL carrying our random `state`, which Yandex returns unchanged with the token. */
+export function authorizeUrl(state) {
+  return `${AUTHORIZE_URL}&${new URLSearchParams({ state })}`;
+}
+
+export function newState() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Extract {token, expiresIn} from the implicit-flow redirect URL, or null if it isn't one
+ * (not https://music.yandex.*, or no token). With `state`, the redirect must carry exactly
+ * that state, else it answers someone else's authorization: YandexError.
+ */
+export function tokenFromRedirect(url, { state } = {}) {
   if (!url) return null;
-  let hash;
+  let u;
   try {
-    hash = new URL(url).hash.replace(/^#/, "");
+    u = new URL(url);
   } catch {
     return null;
   }
-  const p = new URLSearchParams(hash);
+  if (u.protocol !== "https:" || !REDIRECT_HOSTS.has(u.hostname)) return null;
+  const p = new URLSearchParams(u.hash.replace(/^#/, ""));
   const token = p.get("access_token");
   if (!token) return null;
+  if (state !== undefined && p.get("state") !== state) {
+    throw new YandexError("Yandex authorization didn't match this request — connect Yandex Music again");
+  }
   const expiresIn = Number(p.get("expires_in")) || null;
   return { token, expiresIn };
 }

@@ -33,6 +33,27 @@ test("tokenFromRedirect", () => {
   assert.equal(yandex.tokenFromRedirect(undefined), null);
 });
 
+test("tokenFromRedirect only trusts music.yandex.* over https, and checks the state", () => {
+  assert.equal(yandex.tokenFromRedirect("https://evil.example/#access_token=y0_ABC"), null);
+  assert.equal(yandex.tokenFromRedirect("https://music.yandex.ru.evil.example/#access_token=y0_ABC"), null);
+  assert.equal(yandex.tokenFromRedirect("http://music.yandex.ru/#access_token=y0_ABC"), null);
+  assert.deepEqual(yandex.tokenFromRedirect("https://music.yandex.ru/#access_token=y0_A&state=s1", { state: "s1" }),
+    { token: "y0_A", expiresIn: null });
+  for (const url of ["https://music.yandex.ru/#access_token=y0_A&state=other", "https://music.yandex.ru/#access_token=y0_A"]) {
+    assert.throws(() => yandex.tokenFromRedirect(url, { state: "s1" }), /didn't match/);
+  }
+});
+
+test("authorizeUrl carries a fresh random state", () => {
+  const a = yandex.newState();
+  assert.match(a, /^[0-9a-f]{32}$/);
+  assert.notEqual(a, yandex.newState());
+  const u = new URL(yandex.authorizeUrl(a));
+  assert.equal(u.searchParams.get("state"), a);
+  assert.equal(u.searchParams.get("client_id"), yandex.CLIENT_ID);
+  assert.equal(u.searchParams.get("response_type"), "token");
+});
+
 test("authorize URL uses implicit flow with the Yandex Music client", () => {
   const u = new URL(yandex.AUTHORIZE_URL);
   assert.equal(u.host, "oauth.yandex.ru");

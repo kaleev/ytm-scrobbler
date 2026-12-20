@@ -227,8 +227,9 @@ async function completeLastfmConnect() {
 const YANDEX_PENDING_TTL = 30 * 60;
 
 async function startYandexConnect() {
-  const tab = await chrome.tabs.create({ url: yandex.AUTHORIZE_URL });
-  await set("pendingYandex", { tabId: tab.id, createdAt: nowSec() });
+  const state = yandex.newState();
+  const tab = await chrome.tabs.create({ url: yandex.authorizeUrl(state) });
+  await set("pendingYandex", { tabId: tab.id, createdAt: nowSec(), state });
   return { pending: true, message: "Allow access in the Yandex tab" };
 }
 
@@ -247,8 +248,20 @@ async function saveYandexToken(token, expiresIn) {
 
 async function onYandexTab(tabId, url) {
   const pending = await get("pendingYandex", null);
-  if (pending?.tabId !== tabId) return;
-  const parsed = yandex.tokenFromRedirect(url);
+  if (pending?.tabId !== tabId || !pending.state) return;
+  if (!(nowSec() - pending.createdAt < YANDEX_PENDING_TTL)) {
+    await remove("pendingYandex"); // too old: don't accept a token for it any more
+    return;
+  }
+  let parsed;
+  try {
+    parsed = yandex.tokenFromRedirect(url, { state: pending.state });
+  } catch (e) {
+    chrome.tabs.remove(tabId).catch(() => {});
+    await remove("pendingYandex");
+    await set("yandexConnectError", e?.message || String(e));
+    return;
+  }
   if (!parsed) return;
   chrome.tabs.remove(tabId).catch(() => {});
   try {
@@ -541,7 +554,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     },
     saveYandexToken: async () => {
       const raw = (msg.token || "").trim();
-      const parsed = yandex.tokenFromRedirect(raw) || (raw ? { token: raw, expiresIn: null } : null);
+      // pasted by the user: a bare token, or the whole redirect URL from music.yandex.*
+      const isUrl = /[:/#]/.test(raw);
+      const parsed = isUrl ? yandex.tokenFromRedirect(raw) : raw ? { token: raw, expiresIn: null } : null;
       if (!parsed) throw new Error("Paste the token (or the whole music.yandex.ru/#access_token=… URL)");
       await remove("yandexConnectError");
       const account = await saveYandexToken(parsed.token, parsed.expiresIn);
