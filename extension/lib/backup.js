@@ -19,7 +19,39 @@ export function cleanTrack(t) {
   return rest;
 }
 
-export const isNowPlaying = (t) => t?.["@attr"]?.nowplaying === "true" || !t?.date;
+export const isNowPlaying = (t) => t?.["@attr"]?.nowplaying === "true";
+
+export class BackupFormatError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "BackupFormatError";
+  }
+}
+
+/**
+ * Validate a user.getRecentTracks body; returns {list (raw entries), rows (scrobbles,
+ * no now-playing), total, totalPages}. Anything unexpected throws BackupFormatError
+ * (retried like a transient error) instead of being read as "no more scrobbles".
+ */
+export function parsePage(body) {
+  const rt = body?.recenttracks;
+  if (!rt || typeof rt !== "object") throw new BackupFormatError("unexpected Last.fm response (no recenttracks)");
+  const list = rt.track == null ? [] : [].concat(rt.track);
+  const attr = rt["@attr"] || {};
+  const total = Number(attr.total);
+  const totalPages = Number(attr.totalPages);
+  if (!Number.isInteger(total) || total < 0 || !Number.isInteger(totalPages) || totalPages < 0) {
+    throw new BackupFormatError("unexpected Last.fm response (no total)");
+  }
+  const rows = list.filter((t) => !isNowPlaying(t));
+  for (const t of rows) {
+    if (!t || typeof t !== "object" || !/^\d+$/.test(String(t.date?.uts ?? "")) || typeof t.name !== "string"
+      || !t.artist || typeof t.artist !== "object") {
+      throw new BackupFormatError("unexpected Last.fm response (malformed scrobble)");
+    }
+  }
+  return { list, rows, total, totalPages };
+}
 
 /** Identity of a scrobble (for the boundary second between two batches). */
 export const scrobbleKey = (t) =>
@@ -53,11 +85,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * are new and where the next batch starts. Rows newer than the cursor were saved before
  * (or arrived after the start), rows in the cursor's second may have been saved already.
  */
-export function nextStep(state, rows, limit = PAGE_SIZE) {
+export function nextStep(state, rows, { last }) {
   const seen = new Set(state.boundary);
   const inRange = rows.filter((t) => uts(t) <= state.cursor);
   const fresh = inRange.filter((t) => !(uts(t) === state.cursor && seen.has(scrobbleKey(t))));
-  const last = rows.length < limit; // nothing older than this batch
   if (!inRange.length) {
     return { fresh, last, cursor: state.cursor, boundary: state.boundary, subPage: state.subPage + 1 };
   }
@@ -119,11 +150,11 @@ export async function runBackup(state, { fetchPage, saveBatch, lastBatch, saveSt
       await saveState(state);
       return state;
     }
-    let body;
+    let page;
     for (let attempt = 1; ; attempt++) {
       try {
         // to = cursor + 1 covers the cursor's second whether Last.fm's `to` is inclusive or not
-        body = await fetchPage(state.subPage, { user: state.user, to: state.cursor + 1, limit: PAGE_SIZE });
+        page = parsePage(await fetchPage(state.subPage, { user: state.user, to: state.cursor + 1, limit: PAGE_SIZE }));
         break;
       } catch (e) {
         const retryable = e?.code == null || RETRYABLE.has(e.code);
@@ -135,11 +166,13 @@ export async function runBackup(state, { fetchPage, saveBatch, lastBatch, saveSt
         await wait(Math.min(60000, 2000 * 2 ** (attempt - 1)));
       }
     }
-    const rt = body?.recenttracks || {};
-    const fetched = [].concat(rt.track || []).filter((t) => !isNowPlaying(t));
-    const step = nextStep(state, fetched);
+    // Nothing older than this batch only if Last.fm says this is its last page and the page
+    // isn't full: a now-playing entry takes one of the page's slots, so counting the
+    // scrobbles alone would end the backup early.
+    const last = page.list.length < PAGE_SIZE && state.subPage >= page.totalPages;
+    const step = nextStep(state, page.rows, { last });
     const rows = step.fresh.map(cleanTrack);
-    const total = state.total ?? Number(rt["@attr"]?.total ?? 0); // count as of the first batch
+    const total = state.total ?? page.total; // count as of the first batch
     const times = rows.map(uts);
     const meta = {
       id: state.batch,
@@ -208,6 +241,15 @@ export async function verifyBackup(batches) {
   }
   if (duplicates) warnings.push(`${duplicates} scrobble(s) appear twice (same track, same second; possibly genuine double scrobbles)`);
   const complete = !!prev?.meta.last;
+  // Against the source: Last.fm's own count of scrobbles up to the start of the backup.
+  const expected = prev?.meta.total;
+  if (complete && !Number.isInteger(expected)) problems.push("Last.fm's scrobble count is missing, completeness can't be checked");
+  else if (complete && total < expected) {
+    problems.push(`Last.fm reported ${expected} scrobbles, the backup has ${total} (missing scrobbles, `
+      + "or some were deleted while the backup ran)");
+  } else if (complete && total > expected) {
+    warnings.push(`the backup has ${total} scrobbles, Last.fm reported ${expected} (scrobbles added to the past while it ran?)`);
+  }
   return { ok: !problems.length, complete, batches: list.length, rows: total, problems, warnings };
 }
 

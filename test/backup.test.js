@@ -12,7 +12,7 @@ const track = (i, ts) => ({
  * Fake user.getRecentTracks over a mutable history (newest first by uts), honouring
  * `to` (inclusive or exclusive) and page/limit like Last.fm.
  */
-function fakeApi(history, { inclusiveTo = false, nowPlaying = false, failures = {}, onCall } = {}) {
+function fakeApi(history, { inclusiveTo = false, nowPlaying = false, nowPlayingInPage = false, failures = {}, onCall } = {}) {
   const calls = [];
   const fetchPage = async (page, opts) => {
     calls.push({ page, ...opts });
@@ -23,7 +23,12 @@ function fakeApi(history, { inclusiveTo = false, nowPlaying = false, failures = 
       .filter((t) => (inclusiveTo ? Number(t.date.uts) <= opts.to : Number(t.date.uts) < opts.to))
       .sort((x, y) => Number(y.date.uts) - Number(x.date.uts));
     const rows = all.slice((page - 1) * opts.limit, page * opts.limit);
-    if (nowPlaying && page === 1) rows.unshift({ ...track("np", 0), "@attr": { nowplaying: "true" }, date: undefined });
+    const np = { ...track("np", 0), "@attr": { nowplaying: "true" }, date: undefined };
+    if (nowPlaying && page === 1) rows.unshift(np);
+    if (nowPlayingInPage && page === 1) { // takes one of the page's slots
+      rows.splice(opts.limit - 1);
+      rows.unshift(np);
+    }
     return { recenttracks: { track: rows, "@attr": { page: String(page), total: String(all.length), totalPages: String(Math.ceil(all.length / opts.limit)) } } };
   };
   return { fetchPage, calls };
@@ -223,4 +228,47 @@ test("recentTracksPage sends an unsigned GET", async () => {
   assert.equal(p.get("api_sig"), null);
   const fail = async () => ({ status: 200, json: async () => ({ error: 29, message: "Rate limit" }) });
   await assert.rejects(lastfm.recentTracksPage(1, { user: "me" }, { apiKey: "k", fetchFn: fail }), (e) => e.code === 29);
+});
+
+test("a now-playing entry taking a slot of a full page doesn't end the backup early", async () => {
+  const api = fakeApi(history(200), { nowPlayingInPage: true });
+  const h = harness();
+  const final = await b.runBackup(b.newBackup("me", 200000), { ...api, ...h, wait: noWait });
+  assert.equal(final.status, "done");
+  assert.equal(final.saved, 200);
+  const check = await b.verifyBackup(batches(h));
+  assert.equal(check.ok, true);
+  assert.equal(check.rows, 200);
+});
+
+test("malformed responses are retried, never read as the end of the history", async () => {
+  for (const bad of [{}, { recenttracks: { track: [track(1, 5)] } }, { recenttracks: { track: [{ name: "x" }], "@attr": { total: "1", totalPages: "1" } } }]) {
+    const api = fakeApi(history(10));
+    const h = harness();
+    let n = 0;
+    const fetchPage = async (page, opts) => (++n <= 7 ? bad : api.fetchPage(page, opts));
+    const st = await b.runBackup(b.newBackup("me", 200000), { fetchPage, ...h, wait: noWait });
+    assert.equal(st.status, "error");
+    assert.match(st.error, /unexpected Last.fm response/);
+    assert.equal(h.db.size, 0);
+    const resumed = await b.runBackup(st, { fetchPage, ...h, wait: noWait });
+    assert.equal(resumed.status, "done");
+    assert.equal(resumed.saved, 10);
+  }
+});
+
+test("verifyBackup compares the backup with Last.fm's own count", async () => {
+  const api = fakeApi(history(300));
+  const h = harness();
+  await b.runBackup(b.newBackup("me", 200000), { ...api, ...h, wait: noWait });
+  const all = batches(h);
+  assert.equal((await b.verifyBackup(all)).ok, true);
+  const short = all.map((x) => ({ ...x, meta: { ...x.meta, total: 301 } }));
+  const r = await b.verifyBackup(short);
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join("\n"), /Last.fm reported 301 scrobbles, the backup has 300/);
+  const more = all.map((x) => ({ ...x, meta: { ...x.meta, total: 299 } }));
+  const r2 = await b.verifyBackup(more);
+  assert.equal(r2.ok, true);
+  assert.match(r2.warnings.join("\n"), /Last.fm reported 299/);
 });
