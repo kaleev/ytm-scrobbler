@@ -247,8 +247,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param http       (url, {method, body, headers}) -> Promise<{status, url, text}>
  * @param parseHtml  text -> Document
  */
-export function createClient({ http, parseHtml, delayMs = 400 }) {
-  async function request(url, opts = {}, attempts = 4) {
+export function createClient({ http, parseHtml, delayMs = 400, retryDelayMs = 1500 }) {
+  /**
+   * Busy (429) and server errors (5xx) are retried only for requests that change nothing
+   * (GET, or `retry: true`): an edit may have been applied before the error came back.
+   */
+  async function request(url, opts = {}, { retry = (opts.method || "GET") === "GET" } = {}) {
+    const attempts = retry ? 4 : 1;
     for (let i = 1; ; i++) {
       const r = await http(url, opts);
       if (/<title>\s*Client Challenge\s*<\/title>/i.test(r.text || "")) {
@@ -256,10 +261,12 @@ export function createClient({ http, parseHtml, delayMs = 400 }) {
       }
       if (r.status < 400) return r;
       if (i >= attempts || (r.status < 500 && r.status !== 429)) {
-        throw debugError(`last.fm: HTTP ${r.status} for ${new URL(url).pathname}`, `${opts.method || "GET"} request`,
+        const e = debugError(`last.fm: HTTP ${r.status} for ${new URL(url).pathname}`, `${opts.method || "GET"} request`,
           { url, fields: opts.body ? [...new URLSearchParams(opts.body)] : [] }, r, parseHtml(r.text || ""));
+        e.status = r.status;
+        throw e;
       }
-      await sleep(1500 * i);
+      await sleep(retryDelayMs * i);
     }
   }
 
@@ -353,7 +360,8 @@ export function createClient({ http, parseHtml, delayMs = 400 }) {
       // 1. ask for the Edit Scrobble form (what the site's "Edit scrobble" menu item does)
       const openBody = new URLSearchParams(member.fields);
       openBody.set("ajax", "1");
-      const open = await request(combo.action, { method: "POST", body: openBody.toString(), headers: ajaxHeaders });
+      // only returns the form, changes nothing: safe to retry
+      const open = await request(combo.action, { method: "POST", body: openBody.toString(), headers: ajaxHeaders }, { retry: true });
       const openDoc = parseHtml(open.text);
       const form = parseEditForm(openDoc);
       if (!form) throw debugError("couldn't open Last.fm's edit form", step, sent, open, openDoc);
@@ -366,10 +374,20 @@ export function createClient({ http, parseHtml, delayMs = 400 }) {
       const r = await request(form.action, { method: "POST", body: body.toString(), headers: ajaxHeaders });
       const doc = parseHtml(r.text);
       const errors = errorMessages(doc);
-      if (errors.length) throw debugError(errors.join("; "), step, sent, r, doc);
+      if (errors.length) {
+        const e = debugError(errors.join("; "), step, sent, r, doc);
+        e.rejected = true; // Last.fm answered and refused it
+        throw e;
+      }
       await sleep(delayMs);
       return form;
     } catch (e) {
+      // No clear answer to the submit (no response, busy, server error): Last.fm may have
+      // applied the edit anyway. Never resend it blindly; the user checks first.
+      if (step === "submit edit" && !e.rejected && (e.status == null || e.status >= 500 || e.status === 429)) {
+        e.uncertain = true;
+        e.message = `${e.message} — Last.fm may have applied this edit anyway: click “Find scrobbles” to check before trying again`;
+      }
       // every failure carries what was being done, even if no response was received
       if (!e.debug) e.debug = { step, request: { ...sent, fields: redact(sent.fields || []) }, error: String(e?.stack || e) };
       throw e;

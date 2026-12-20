@@ -74,3 +74,52 @@ test("parseCount handles separators and words", () => {
   assert.equal(w.parseCount(""), null);
   assert.equal(w.parseCount(undefined), null);
 });
+
+// ---------- client: retries ----------
+
+/** Minimal stand-in for a parsed page: an edit form page or anything else. */
+function fakeDoc(text) {
+  const empty = { querySelector: () => null, querySelectorAll: () => [], body: { textContent: text } };
+  if (text !== "EDIT_FORM") return empty;
+  const form = {
+    getAttribute: () => "/user/me/library/edit?edited-variation=library-track-scrobble",
+    querySelectorAll: () => [],
+    querySelector: (sel) => (sel.includes("edit_all") ? { value: "1" } : null),
+  };
+  return { ...empty, querySelector: (sel) => (sel.includes("track_name_original") ? { closest: () => form } : null) };
+}
+
+function editClient(responses) {
+  const calls = [];
+  const http = async (url, opts) => {
+    calls.push({ url, opts });
+    const r = responses.shift();
+    if (r instanceof Error) throw r;
+    return { url, ...r };
+  };
+  return { calls, client: w.createClient({ http, parseHtml: fakeDoc, delayMs: 0, retryDelayMs: 0 }) };
+}
+
+const edit = {
+  combo: { ...s("T", "Old", "Al", "Old", "10"), action: "https://www.last.fm/user/me/library/edit-track", fields: [["track_name", "T"]] },
+  values: { track_name: "T", artist_name: "New", album_name: "Al", album_artist_name: "New" },
+};
+
+test("submitEdit: opening the form is retried, the edit itself is sent once", async () => {
+  const { calls, client } = editClient([{ status: 503, text: "" }, { status: 200, text: "EDIT_FORM" }, { status: 200, text: "" }]);
+  await client.submitEdit(edit);
+  assert.equal(calls.length, 3);
+});
+
+for (const [what, response] of [["server error", { status: 502, text: "" }], ["rate limit", { status: 429, text: "" }], ["network error", new Error("timeout")]]) {
+  test(`submitEdit: ${what} on the edit is not retried and reported as uncertain`, async () => {
+    const { calls, client } = editClient([{ status: 200, text: "EDIT_FORM" }, response, { status: 200, text: "" }]);
+    await assert.rejects(client.submitEdit(edit), (e) => e.uncertain === true && /may have applied/.test(e.message));
+    assert.equal(calls.length, 2);
+  });
+}
+
+test("submitEdit: an edit Last.fm refused is not uncertain", async () => {
+  const { client } = editClient([{ status: 200, text: "EDIT_FORM" }, { status: 400, text: "" }]);
+  await assert.rejects(client.submitEdit(edit), (e) => !e.uncertain && /HTTP 400/.test(e.message));
+});
